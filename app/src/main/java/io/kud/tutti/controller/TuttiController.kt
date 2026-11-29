@@ -734,6 +734,7 @@ class TuttiController @Inject constructor(
         val live = sessionsLive
         val current = synchronized(lock) {
             holders++
+            if (lingerJob?.isActive == true) lifecycle(io.kud.tutti.protocol.net.LingerLines.cancelled())
             lingerJob?.cancel()
             lingerJob = null
             if (sessionsJob?.isActive != true) {
@@ -774,6 +775,7 @@ class TuttiController @Inject constructor(
             if (holders > 0) return
             tvUpWhenLeft = links.value.tv == Link.ONLINE
             lingerJob?.cancel()
+            lifecycle(io.kud.tutti.protocol.net.LingerLines.started(LINGER_MS))
             lingerJob = scope.launch {
                 delay(LINGER_MS)
                 stopIfIdle()
@@ -783,10 +785,20 @@ class TuttiController @Inject constructor(
 
     private fun stopIfIdle() {
         synchronized(lock) {
-            if (holders > 0) return
+            if (holders > 0) {
+                lifecycle(io.kud.tutti.protocol.net.LingerLines.expired(stopped = false))
+                return
+            }
+            lifecycle(io.kud.tutti.protocol.net.LingerLines.expired(stopped = true))
             sessionsJob?.cancel()
             sessionsJob = null
         }
+    }
+
+    /** One line of the app's own lifecycle (foreground, linger) for the event log, to line up with the link drops. */
+    private fun lifecycle(line: String) {
+        Log.i(TAG, line)
+        AppLog.events.record(EventLog.Kind.CONNECTION, line)
     }
 
     private suspend fun runSessions(epoch: Int) {

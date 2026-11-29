@@ -38,4 +38,24 @@ class WakeLogTest {
             LanFacts(true, false, null, false, true).line(),
         )
     }
+
+    @Test
+    fun `foreground speaks on the first start and the last stop only`() {
+        val tracker = ForegroundTracker()
+        assertEquals("app: foreground", tracker.onStarted())
+        assertNull(tracker.onStarted(), "a second screen starts before the first stops")
+        assertNull(tracker.onStopped(changingConfigurations = false))
+        assertEquals("app: background", tracker.onStopped(changingConfigurations = false))
+        assertNull(tracker.onStopped(changingConfigurations = false), "nothing left to stop")
+        tracker.onStarted()
+        assertEquals("app: background (configuration change)", tracker.onStopped(changingConfigurations = true))
+    }
+
+    @Test
+    fun `linger lines say start, cancel and expiry`() {
+        assertEquals("app: last holder released, sessions linger 300 s", LingerLines.started(300_000))
+        assertEquals("app: retained again, linger cancelled", LingerLines.cancelled())
+        assertEquals("app: linger expired, sessions stopped", LingerLines.expired(stopped = true))
+        assertEquals("app: linger expired, held again, sessions kept", LingerLines.expired(stopped = false))
+    }
 }
