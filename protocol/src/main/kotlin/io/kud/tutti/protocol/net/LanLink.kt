@@ -51,6 +51,10 @@ class LanLink {
     private var boundView: NetView? = null
     private var boundShape: LinkShape? = null
     private var boundBlocked = false
+
+    /** Whether the system blocks this app on the bound LAN network now ([lanBlocked]). */
+    val blocked: Boolean
+        get() = boundBlocked
     private var defaultHandle: Long? = null
     private var defaultView: NetView? = null
 

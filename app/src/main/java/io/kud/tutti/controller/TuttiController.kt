@@ -701,6 +701,7 @@ class TuttiController @Inject constructor(
             castWatcher.networkChanged(dropped = step.drop != null)
             if (step.wake) emitWake("network: ${step.wakeCause ?: "step"}")
         }
+        startLinkPolicy()
     }
 
     /**
@@ -737,14 +738,10 @@ class TuttiController @Inject constructor(
             if (lingerJob?.isActive == true) lifecycle(io.kud.tutti.protocol.net.LingerLines.cancelled())
             lingerJob?.cancel()
             lingerJob = null
-            if (sessionsJob?.isActive != true) {
-                val previous = sessionsJob
-                val next = ++epoch
-                sessionsJob = scope.launch {
-                    previous?.cancelAndJoin()
-                    runSessions(next)
-                }
-            }
+            // A command holding the links ends a pause for being out of sight; a blocked network
+            // keeps it (LinkRunPolicy). The verdict may start the sessions itself.
+            applyLinkPolicy()
+            if (pausedFor == null && sessionsJob?.isActive != true) startSessionsLocked()
             epoch
         }
         // Back from the background or a sleep: a remote session that heard nothing from the TV
@@ -780,6 +777,7 @@ class TuttiController @Inject constructor(
                 delay(LINGER_MS)
                 stopIfIdle()
             }
+            applyLinkPolicy()
         }
     }
 
@@ -792,8 +790,143 @@ class TuttiController @Inject constructor(
             lifecycle(io.kud.tutti.protocol.net.LingerLines.expired(stopped = true))
             sessionsJob?.cancel()
             sessionsJob = null
+            lingerJob = null
+            applyLinkPolicy()
         }
     }
+
+    // region link run policy
+
+    /** Why the link loops are paused, or null while they run. Guarded by [lock]. */
+    private var pausedFor: io.kud.tutti.protocol.net.PauseReason? = null
+    private var lastRun: io.kud.tutti.protocol.net.RunState? = null
+    private var recheckJob: Job? = null
+
+    /** The Disconnect action of the foreground notification was pressed; cleared when the app is back in front. Guarded by [lock]. */
+    private var disconnected = false
+
+    /** When every link last went down, `elapsedRealtime`; null while one is up. Guarded by [lock]. */
+    private var linksDownSince: Long? = null
+    private val policyTick = MutableStateFlow(0)
+
+    /** Starts the generation of sessions that runs the three link loops. Call under [lock]. */
+    private fun startSessionsLocked() {
+        val previous = sessionsJob
+        val next = ++epoch
+        sessionsJob = scope.launch {
+            previous?.cancelAndJoin()
+            runSessions(next)
+        }
+    }
+
+    /**
+     * Runs [io.kud.tutti.protocol.net.LinkRunPolicy] whenever one of its inputs moves: the app
+     * in front or not, the network blocked or not, the sleep timer, the foreground service, the
+     * links, the media notification. The policy decides; this only executes ([applyLinkPolicy]).
+     */
+    private fun startLinkPolicy() {
+        scope.launch {
+            kotlinx.coroutines.flow.merge(
+                io.kud.tutti.keepalive.AppFront.state.map { },
+                LanRoute.blocked.map { },
+                io.kud.tutti.sleep.SleepTimers.state.map { },
+                io.kud.tutti.keepalive.RemoteSession.state.map { },
+                links.map { },
+                io.kud.tutti.quick.notification.QuickNotifications.posted.map { },
+                policyTick.map { },
+            ).collect { applyLinkPolicy() }
+        }
+    }
+
+    /** One verdict and its execution; idempotent, safe from any thread, reentrant under [lock]. */
+    private fun applyLinkPolicy() {
+        val now = SystemClock.elapsedRealtime()
+        val closeSockets: Boolean
+        val fgs: io.kud.tutti.protocol.net.FgsStep
+        synchronized(lock) {
+            val front = io.kud.tutti.keepalive.AppFront.state.value
+            if (front.inFront) {
+                disconnected = false
+                io.kud.tutti.keepalive.RemoteSession.reset()
+            }
+            val l = links.value
+            val live = l.tv == Link.ONLINE || l.rest == Link.ONLINE || l.bar == Link.ONLINE
+            if (live) linksDownSince = null else if (linksDownSince == null) linksDownSince = now
+            val service = io.kud.tutti.keepalive.RemoteSession.state.value
+            val inputs = io.kud.tutti.protocol.net.LinkInputs(
+                processStarted = front.inFront,
+                msSinceStop = front.stoppedAt?.let { now - it },
+                networkBlocked = LanRoute.blocked.value,
+                sleepTimerActive = io.kud.tutti.sleep.SleepTimers.state.value != null,
+                fgsActive = service.active || service.starting,
+                lingerActive = lingerJob?.isActive == true,
+                mediaControlsLive = io.kud.tutti.quick.notification.QuickNotifications.posted.value,
+                held = holders > 0 && !front.inFront,
+                linksLive = live,
+                allLinksDownMs = linksDownSince?.let { now - it },
+                disconnected = disconnected,
+                fgsRefused = service.refused,
+            )
+            val decision = io.kud.tutti.protocol.net.LinkRunPolicy.decide(inputs)
+            fgs = decision.fgs
+            val run = decision.run
+            var closing = false
+            when (run) {
+                is io.kud.tutti.protocol.net.RunState.Pause -> if (pausedFor != run.reason) {
+                    pausedFor = run.reason
+                    sessionsJob?.cancel()
+                    sessionsJob = null
+                    closing = true
+                }
+                is io.kud.tutti.protocol.net.RunState.Run -> if (pausedFor != null) {
+                    pausedFor = null
+                    // The loops start afresh: backoffs reset, every link asked again.
+                    if (holders > 0 || lingerJob?.isActive == true) startSessionsLocked()
+                }
+            }
+            io.kud.tutti.protocol.net.LinkRunPolicy.runLine(lastRun, run)?.let(::lifecycle)
+            lastRun = run
+            closeSockets = closing
+            recheckJob?.cancel()
+            recheckJob = decision.recheckInMs?.let { millis ->
+                scope.launch {
+                    delay(millis)
+                    policyTick.update { it + 1 }
+                }
+            }
+        }
+        if (closeSockets) {
+            atv.disconnect()
+            theatre.disconnect()
+        }
+        when (fgs) {
+            io.kud.tutti.protocol.net.FgsStep.None -> Unit
+            is io.kud.tutti.protocol.net.FgsStep.Start -> {
+                io.kud.tutti.protocol.net.LinkRunPolicy.fgsLine(fgs)?.let(::lifecycle)
+                io.kud.tutti.keepalive.RemoteSession.start(context, fgs.host)
+            }
+            is io.kud.tutti.protocol.net.FgsStep.Stop -> {
+                io.kud.tutti.protocol.net.LinkRunPolicy.fgsLine(fgs)?.let(::lifecycle)
+                io.kud.tutti.keepalive.RemoteSession.stop()
+            }
+        }
+    }
+
+    /**
+     * Disconnect from the foreground notification: the links close now, the linger ends, and
+     * nothing reopens them until the app is in front again or a command holds them.
+     */
+    fun disconnectFromBackground() {
+        synchronized(lock) {
+            disconnected = true
+            lingerJob?.cancel()
+            lingerJob = null
+        }
+        policyTick.update { it + 1 }
+        applyLinkPolicy()
+    }
+
+    // endregion
 
     /** One line of the app's own lifecycle (foreground, linger) for the event log, to line up with the link drops. */
     private fun lifecycle(line: String) {

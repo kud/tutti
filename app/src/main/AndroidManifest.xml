@@ -159,6 +159,13 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
 
+        <!-- Keeps the links honest for the release linger while the app is out of sight
+             (docs/architecture.md, "Links out of sight"); started by the link policy only. -->
+        <service
+            android:name=".keepalive.RemoteSessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <receiver
             android:name=".sleep.SleepTimerAlarmReceiver"
             android:exported="false" />
