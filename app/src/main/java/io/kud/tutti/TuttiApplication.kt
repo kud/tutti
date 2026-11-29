@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import android.util.Log
 import dagger.hilt.android.HiltAndroidApp
+import io.kud.tutti.keepalive.AppFront
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.platform.diagnostic.CrashLog
 import io.kud.tutti.protocol.diagnostic.EventLog
@@ -38,6 +39,8 @@ class TuttiApplication : Application() {
     private fun trackForeground() {
         val tracker = ForegroundTracker()
         fun say(line: String?) {
+            // The link policy reads where the app is, whether or not this transition speaks.
+            AppFront.update(tracker.inFront)
             line ?: return
             Log.i("tutti.app", line)
             AppLog.events.record(EventLog.Kind.CONNECTION, line)

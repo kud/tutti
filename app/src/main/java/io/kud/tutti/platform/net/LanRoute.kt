@@ -21,6 +21,9 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import javax.net.SocketFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The network every LAN socket rides: the Wi-Fi or Ethernet network Android offers for a
@@ -39,6 +42,10 @@ object LanRoute {
         private set
 
     private val link = LanLink()
+    private val blockedFlow = MutableStateFlow(false)
+
+    /** Whether the system blocks this app's traffic on the bound LAN network ([LanLink.lanBlocked]); false with none bound. */
+    val blocked: StateFlow<Boolean> = blockedFlow.asStateFlow()
     @Volatile private var started = false
 
     /**
@@ -52,6 +59,7 @@ object LanRoute {
         }
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
         fun follow(step: LanLink.Step) {
+            blockedFlow.value = link.blocked
             step.log?.let {
                 Log.i(TAG, it)
                 AppLog.events.record(EventLog.Kind.CONNECTION, it)
