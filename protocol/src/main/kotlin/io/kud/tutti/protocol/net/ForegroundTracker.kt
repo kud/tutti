@@ -9,16 +9,28 @@ package io.kud.tutti.protocol.net
  */
 class ForegroundTracker {
     private var started = 0
+    private var restarting = false
+
+    /**
+     * Whether the app is in front: an activity is started, or the last one stopped for a
+     * configuration change and its replacement is on its way (that is not leaving).
+     */
+    val inFront: Boolean
+        @Synchronized get() = started > 0 || restarting
 
     /** The line for an activity that started, or null if the app was already in front. */
     @Synchronized
-    fun onStarted(): String? = if (++started == 1) "app: foreground" else null
+    fun onStarted(): String? {
+        restarting = false
+        return if (++started == 1) "app: foreground" else null
+    }
 
     /** The line for an activity that stopped, or null while another one is still started. */
     @Synchronized
     fun onStopped(changingConfigurations: Boolean): String? {
         if (started == 0) return null
         if (--started > 0) return null
+        restarting = changingConfigurations
         return if (changingConfigurations) "app: background (configuration change)" else "app: background"
     }
 }
