@@ -124,7 +124,7 @@ class LanLinkTest {
     private val shape = LinkShape("wlan0", setOf("a1", "a2"), setOf("r1"))
 
     @Test
-    fun `link properties: the first sighting is the baseline, a change is logged by counts, never dropped`() {
+    fun `link properties, the first sighting is the baseline, a change is logged by counts, never dropped`() {
         val link = LanLink()
         link.lanAvailable(1, wifi)
         assertNull(link.lanLinkProperties(1, shape).log, "baseline says nothing")
@@ -139,7 +139,7 @@ class LanLinkTest {
     }
 
     @Test
-    fun `link properties: an interface change is named, other networks are ignored`() {
+    fun `link properties, an interface change is named, other networks are ignored`() {
         val link = LanLink()
         link.lanAvailable(1, wifi)
         link.lanLinkProperties(1, shape)
@@ -150,7 +150,7 @@ class LanLinkTest {
     }
 
     @Test
-    fun `link properties: a replaced or lost network starts a new baseline`() {
+    fun `link properties, a replaced or lost network starts a new baseline`() {
         val link = LanLink()
         link.lanAvailable(1, wifi)
         link.lanLinkProperties(1, shape)
