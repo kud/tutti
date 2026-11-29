@@ -46,7 +46,7 @@ class LinkRunPolicyTest {
     @Test
     fun `a blocked network pauses, in front or not`() {
         assertEquals(RunState.Pause(PauseReason.BLOCKED), run(front.copy(networkBlocked = true)))
-        assertEquals(RunState.Pause(PauseReason.BLOCKED), run(away.copy(networkBlocked = true, msSinceStop = 1_000)))
+        assertEquals(RunState.Pause(PauseReason.BLOCKED), run(away.copy(networkBlocked = true, msSinceStop = 3_000)))
     }
 
     @Test
@@ -58,7 +58,7 @@ class LinkRunPolicyTest {
     @Test
     fun `back in front runs at once, blocked lifted runs at once`() {
         assertEquals(RunState.Run(RunReason.IN_FRONT), run(front.copy(msSinceStop = null)))
-        assertEquals(RunState.Run(RunReason.GRACE), run(away.copy(networkBlocked = false, msSinceStop = 2_000)))
+        assertEquals(RunState.Run(RunReason.GRACE), run(away.copy(networkBlocked = false, msSinceStop = 3_000)))
     }
 
     @Test
