@@ -72,6 +72,8 @@ class CastWatcher(
     context: Flow<CastContext> = emptyFlow(),
     /** Lines for developer mode's event log ([CastLogLines]): states and packages, never viewing data. */
     private val event: (String) -> Unit = {},
+    /** The phone's LAN and power facts ([io.kud.tutti.protocol.net.LanFacts]), logged when a connect fails. */
+    private val diagnose: () -> String? = { null },
     /** Tests replace the session; null runs a real [CastSession], which [setSpeed] can then reach. */
     private val runSession: (suspend (CastConnection, (CastReport) -> Unit) -> CastEnd)? = null,
 ) {
@@ -206,6 +208,7 @@ class CastWatcher(
             val epoch = network.value
             val started = clock()
             event(CastLogLines.connecting())
+            var wasReady = false
             val end = try {
                 val connection = connector.connect(host)
                 liveConnection = connection
@@ -214,6 +217,7 @@ class CastWatcher(
                     val emit: (CastReport) -> Unit = {
                         if (!reported) {
                             reported = true
+                            wasReady = true
                             onReady(clock() - started)
                             event(CastLogLines.ready(clock() - started))
                         }
@@ -250,6 +254,7 @@ class CastWatcher(
             }
             val hold = if (networkEnded) 0L else CastBackoff.delayFor(end, count)
             holds[host] = clock() + hold to count
+            if (!wasReady && end is CastEnd.Closed) diagnose()?.let { event("connect failed, $it") }
             log("cast ended: $end, next try in ${hold / 1000} s")
             event(CastLogLines.ended(end, hold))
         }

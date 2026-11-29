@@ -424,6 +424,7 @@ class TuttiController @Inject constructor(
         onReady = { linkTimings.record(io.kud.tutti.protocol.diagnostic.TimedLink.CAST, it) },
         onReading = castReadings::record,
         event = { AppLog.events.record(EventLog.Kind.CAST, it) },
+        diagnose = { LanRoute.facts(context).line() },
         // What proves a held Cast item over: standby, another package in front, a tuner or input.
         context = state.map {
             io.kud.tutti.protocol.cast.CastContext(
@@ -698,7 +699,7 @@ class TuttiController @Inject constructor(
         LanRoute.start(context) { step ->
             step.drop?.let { dropLinks(it) }
             castWatcher.networkChanged(dropped = step.drop != null)
-            if (step.wake) wake.tryEmit(Unit)
+            if (step.wake) emitWake("network: ${step.wakeCause ?: "step"}")
         }
     }
 
@@ -759,7 +760,7 @@ class TuttiController @Inject constructor(
             links.update { it.copy(tv = if (stale) Link.CONNECTING else it.tv, tvShown = TvShown(Link.CONNECTING, resuming = true)) }
             tvResuming.value = true
         }
-        wake.tryEmit(Unit)
+        emitWake("retain")
         return current
     }
 
@@ -816,6 +817,17 @@ class TuttiController @Inject constructor(
         }
     }
 
+    private val wakeLog = io.kud.tutti.protocol.net.WakeLog()
+
+    /** Ends the reconnect backoffs, and says why in the event log (once per cause per window, [WakeLog]). */
+    private fun emitWake(cause: String) {
+        wakeLog.note(cause, SystemClock.elapsedRealtime())?.let {
+            Log.i(TAG, it)
+            AppLog.events.record(EventLog.Kind.CONNECTION, it)
+        }
+        wake.tryEmit(Unit)
+    }
+
     private suspend fun backoff(millis: Long) {
         withTimeoutOrNull(millis) { wake.first() }
     }
@@ -857,7 +869,7 @@ class TuttiController @Inject constructor(
                     linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "the local network permission is missing", error = e)) }
                     false
                 } catch (e: Exception) {
-                    linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "unreachable", error = e)) }
+                    linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "unreachable", error = e, lan = true)) }
                     false
                 }
                 if (connected) {
@@ -1001,7 +1013,7 @@ class TuttiController @Inject constructor(
                     Link.UNREACHABLE
                 } catch (e: Exception) {
                     tvLastConnect = ErrorClass.of(e)
-                    linkNotes.update { it.copy(tv = failureDetail("tv remote: connect (TLS 6466)", outcome = "handshake failures in a row: $handshakeFailures", error = e)) }
+                    linkNotes.update { it.copy(tv = failureDetail("tv remote: connect (TLS 6466)", outcome = "handshake failures in a row: $handshakeFailures", error = e, lan = true)) }
                     if (e.hasCause<PinMismatchException>()) {
                         val seen = e.causeOf<PinMismatchException>()?.seen
                         followed = seen?.let { onPinMismatch(io.kud.tutti.protocol.net.PinPlane.REMOTE, device.host, it) }
@@ -1265,7 +1277,7 @@ class TuttiController @Inject constructor(
                     // A permission revoked mid-session surfaces here as a transport error: own it.
                     if (link == Link.UNREACHABLE && lan.missing()) lanMissing.value = true
                     links.update { it.copy(rest = link) }
-                    linkNotes.update { it.copy(rest = failureDetail("tv ip control: discover (HTTPS/HTTP + PSK)", outcome = "$link: ${found.error}")) }
+                    linkNotes.update { it.copy(rest = failureDetail("tv ip control: discover (HTTPS/HTTP + PSK)", outcome = "$link: ${found.error}", lan = true)) }
                     // A wrong PSK will not fix itself: wait for a new one (restart) or a long while.
                     if (link == Link.UNAUTHORIZED || link == Link.NEEDS_PAIRING) wait = MAX_BACKOFF_MS
                 }
@@ -1980,7 +1992,7 @@ class TuttiController @Inject constructor(
         val cameUp = coroutineScope {
             val kick = launch {
                 while (isActive) {
-                    wake.tryEmit(Unit)
+                    emitWake("kick: waiting for ip control")
                     delay(REST_KICK_MS)
                 }
             }
@@ -2254,7 +2266,7 @@ class TuttiController @Inject constructor(
             val kick = launch {
                 // The sessions may sit in backoff for up to MAX_BACKOFF_MS: retry now, and again while waiting.
                 while (isActive) {
-                    wake.tryEmit(Unit)
+                    emitWake("kick: waiting for a power wake")
                     delay(WAKE_RETRY_MS)
                 }
             }
@@ -3074,6 +3086,8 @@ class TuttiController @Inject constructor(
         steps: List<String> = emptyList(),
         error: Throwable? = null,
         sensitive: List<String> = emptyList(),
+        /** A connect failure: adds what the phone says about the LAN route and its power state ([LanFacts]). */
+        lan: Boolean = false,
     ): String {
         val devices = state.value.devices
         val l = links.value
@@ -3087,7 +3101,7 @@ class TuttiController @Inject constructor(
                 "android" to "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
                 "links" to "remote ${l.tv}, rest ${l.rest}, bar ${l.bar}",
                 "configured" to "tv ${devices.tv != null}, bar ${devices.bar != null}, psk ${psk != null}, code ${ipCode.value.name.lowercase()}",
-            ),
+            ) + if (lan) listOf("lan" to LanRoute.facts(context).line().removePrefix("lan: ")) else emptyList(),
             sensitive = sensitive + listOfNotNull(devices.tv?.host, devices.tv?.mac, devices.bar?.host, psk, ipCookie?.value),
         )
         AppLog.events.record(EventLog.Kind.ERROR, report, sensitive)
