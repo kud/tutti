@@ -12,6 +12,12 @@ data class NetView(val kinds: Set<NetKind>, val validated: Boolean) {
 }
 
 /**
+ * What a network's LinkProperties carry, as far as the log cares: the interface name and the
+ * address and route sets, compared and counted, never written out (an address is private).
+ */
+data class LinkShape(val iface: String?, val addresses: Set<String>, val routes: Set<String>)
+
+/**
  * Which network the LAN sockets ride, and when a change to it ends the links.
  *
  * Every socket to the TV and the bar is bound to the Wi-Fi or Ethernet network that carries the
@@ -27,7 +33,13 @@ data class NetView(val kinds: Set<NetKind>, val validated: Boolean) {
  */
 class LanLink {
     /** What the caller does after an event: drop the links (and why), end reconnect backoffs, log a line. */
-    data class Step(val drop: String? = null, val wake: Boolean = false, val log: String? = null) {
+    data class Step(
+        val drop: String? = null,
+        val wake: Boolean = false,
+        val log: String? = null,
+        /** Why [wake] is set, for the wake line of the event log. */
+        val wakeCause: String? = null,
+    ) {
         companion object {
             val NONE = Step()
         }
@@ -37,6 +49,8 @@ class LanLink {
     var bound: Long? = null
         private set
     private var boundView: NetView? = null
+    private var boundShape: LinkShape? = null
+    private var boundBlocked = false
     private var defaultHandle: Long? = null
     private var defaultView: NetView? = null
 
@@ -46,14 +60,19 @@ class LanLink {
         val beforeView = boundView
         bound = handle
         boundView = view
+        if (before != handle) {
+            boundShape = null
+            boundBlocked = false
+        }
         return when (before) {
             handle -> Step.NONE
             // Sockets opened unbound meanwhile followed the default, which never reached the LAN
             // for long: nothing worth keeping to drop, but the reconnect loops should try now.
-            null -> Step(wake = true, log = "network: lan ${view.label} available, sockets bound to it")
+            null -> Step(wake = true, wakeCause = "lan network available", log = "network: lan ${view.label} available, sockets bound to it")
             else -> Step(
                 drop = "the lan network changed",
                 wake = true,
+                wakeCause = "lan network replaced",
                 log = "network: lan ${beforeView?.label ?: "?"} replaced by ${view.label}, sockets bound to the new one, links dropped",
             )
         }
@@ -65,6 +84,8 @@ class LanLink {
         val was = boundView
         bound = null
         boundView = null
+        boundShape = null
+        boundBlocked = false
         return Step(
             drop = "the lan network was lost",
             log = "network: lan ${was?.label ?: "?"} lost, links dropped, sockets unbound until a lan network returns",
@@ -81,6 +102,34 @@ class LanLink {
     }
 
     /**
+     * The bound LAN network's LinkProperties changed: logged when the interface, the address set or
+     * the routes differ from the last seen (counts only, never the values), never a drop. The
+     * first sighting of a network is the baseline and says nothing.
+     */
+    fun lanLinkProperties(handle: Long, shape: LinkShape): Step {
+        if (bound != handle) return Step.NONE
+        val was = boundShape
+        boundShape = shape
+        if (was == null || was == shape) return Step.NONE
+        val parts = buildList {
+            if (was.iface != shape.iface) add("interface ${was.iface ?: "?"} -> ${shape.iface ?: "?"}")
+            add(if (was.addresses != shape.addresses) "addresses changed (${was.addresses.size} -> ${shape.addresses.size})" else "addresses same")
+            add(if (was.routes != shape.routes) "routes changed (${was.routes.size} -> ${shape.routes.size})" else "routes same")
+        }
+        return Step(log = "network: lan link properties on ${shape.iface ?: "?"}: ${parts.joinToString(", ")}, links kept")
+    }
+
+    /**
+     * Whether the system blocks this app's traffic on the bound LAN network (data saver, a firewall
+     * rule, a background restriction): logged when the flag flips, a first `false` is the baseline.
+     */
+    fun lanBlocked(handle: Long, blocked: Boolean): Step {
+        if (bound != handle || boundBlocked == blocked) return Step.NONE
+        boundBlocked = blocked
+        return Step(log = "network: lan ${if (blocked) "blocked" else "no longer blocked"} for this app, links kept")
+    }
+
+    /**
      * Android's default network changed (or is gone, [handle] null). Never a drop: links ride the
      * LAN network. With no LAN network bound, unbound sockets follow the default, so a new one is
      * worth a reconnect attempt.
@@ -91,7 +140,11 @@ class LanLink {
         defaultView = view
         val now = view?.label ?: "none"
         val kept = boundView?.let { "links kept on lan ${it.label}" } ?: "no lan network, sockets unbound"
-        return Step(wake = bound == null && handle != null, log = "network: default now $now; $kept")
+        return Step(
+            wake = bound == null && handle != null,
+            wakeCause = "default network changed, no lan network",
+            log = "network: default now $now; $kept",
+        )
     }
 
     /** Capabilities of the default network changed: logged only when its validation flips. */

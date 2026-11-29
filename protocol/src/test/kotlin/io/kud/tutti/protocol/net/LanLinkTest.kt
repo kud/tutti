@@ -120,4 +120,67 @@ class LanLinkTest {
         assertTrue(PollMisses.unreachable(misses))
         assertEquals(0, PollMisses.next(misses, answered = true))
     }
+
+    private val shape = LinkShape("wlan0", setOf("a1", "a2"), setOf("r1"))
+
+    @Test
+    fun `link properties: the first sighting is the baseline, a change is logged by counts, never dropped`() {
+        val link = LanLink()
+        link.lanAvailable(1, wifi)
+        assertNull(link.lanLinkProperties(1, shape).log, "baseline says nothing")
+        assertNull(link.lanLinkProperties(1, shape.copy()).log, "nothing changed")
+        val step = link.lanLinkProperties(1, shape.copy(addresses = setOf("a3")))
+        assertNull(step.drop)
+        assertFalse(step.wake)
+        assertEquals("network: lan link properties on wlan0: addresses changed (2 -> 1), routes same, links kept", step.log)
+        val routes = link.lanLinkProperties(1, shape.copy(addresses = setOf("a3"), routes = setOf("r1", "r2")))
+        assertEquals("network: lan link properties on wlan0: addresses same, routes changed (1 -> 2), links kept", routes.log)
+        assertEquals(1L, link.bound)
+    }
+
+    @Test
+    fun `link properties: an interface change is named, other networks are ignored`() {
+        val link = LanLink()
+        link.lanAvailable(1, wifi)
+        link.lanLinkProperties(1, shape)
+        assertNull(link.lanLinkProperties(2, shape.copy(iface = "eth0")).log)
+        val step = link.lanLinkProperties(1, shape.copy(iface = "wlan1"))
+        assertTrue(step.log!!.contains("interface wlan0 -> wlan1"), step.log)
+        assertFalse(step.log!!.contains("a1"), "no address in the line")
+    }
+
+    @Test
+    fun `link properties: a replaced or lost network starts a new baseline`() {
+        val link = LanLink()
+        link.lanAvailable(1, wifi)
+        link.lanLinkProperties(1, shape)
+        link.lanAvailable(2, wifi)
+        assertNull(link.lanLinkProperties(2, shape.copy(addresses = setOf("b1"))).log, "new network, new baseline")
+        link.lanLost(2)
+        link.lanAvailable(2, wifi)
+        assertNull(link.lanLinkProperties(2, shape).log)
+    }
+
+    @Test
+    fun `blocked status is logged on a flip only, for the bound network only`() {
+        val link = LanLink()
+        link.lanAvailable(1, wifi)
+        assertNull(link.lanBlocked(1, false).log, "false is the baseline")
+        assertNull(link.lanBlocked(9, true).log, "not the bound network")
+        val blocked = link.lanBlocked(1, true)
+        assertEquals("network: lan blocked for this app, links kept", blocked.log)
+        assertNull(blocked.drop)
+        assertNull(link.lanBlocked(1, true).log, "no repeat")
+        assertEquals("network: lan no longer blocked for this app, links kept", link.lanBlocked(1, false).log)
+    }
+
+    @Test
+    fun `a wake step says why it wakes`() {
+        val link = LanLink()
+        assertEquals("lan network available", link.lanAvailable(1, wifi).wakeCause)
+        assertEquals("lan network replaced", link.lanAvailable(2, ethernet).wakeCause)
+        assertNull(link.lanCapabilities(2, ethernet).wakeCause)
+        link.lanLost(2)
+        assertEquals("default network changed, no lan network", link.defaultChanged(5, cellular).wakeCause)
+    }
 }
