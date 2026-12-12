@@ -10,6 +10,14 @@ updates:
         patterns: ["androidx.*"]
       kotlin:
         patterns: ["org.jetbrains.kotlin*", "com.google.devtools.ksp*"]
+    # Hilt 2.61 reads Kotlin metadata up to 2.4.0 (it bundles kotlin-metadata-jvm 2.3.21), so
+    # Kotlin 2.5 breaks hiltJavaCompile. Lift this once a Dagger release bundles
+    # kotlin-metadata-jvm 2.4 or later, and bump Kotlin and Hilt together.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin:*"
+        versions: [">= 2.5.0"]
+      - dependency-name: "org.jetbrains.kotlin.*"
+        versions: [">= 2.5.0"]
 
   - package-ecosystem: github-actions
     directory: "/"
