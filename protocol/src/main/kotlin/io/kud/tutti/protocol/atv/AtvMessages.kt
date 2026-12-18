@@ -67,12 +67,22 @@ object PairingMessages {
 }
 
 object RemoteMessages {
-    /** Magic feature mask echoed by every known client (androidtv-remote, Google's app). */
-    const val FEATURES = 622
+    /**
+     * tutti's features, as androidtvremote2 declares them: PING 1, KEY 2, IME 4, VOICE 8,
+     * POWER 32, VOLUME 64, APP_LINK 512. Until 2026-12-18 tutti sent 622 (no PING).
+     */
+    const val FEATURES = 623
 
-    fun configure(info: ClientDeviceInfo) = RemoteMessage(
+    /**
+     * What tutti declares to a TV offering [tv] (its configure's `code1`): ours ANDed with the
+     * TV's, as androidtvremote2 does. A TV that reports nothing (0 or no configure yet) gets ours
+     * whole, so an empty configure can't switch everything off.
+     */
+    fun features(tv: Int?): Int = if (tv == null || tv == 0) FEATURES else FEATURES and tv
+
+    fun configure(info: ClientDeviceInfo, features: Int = FEATURES) = RemoteMessage(
         remote_configure = RemoteConfigure(
-            code1 = FEATURES,
+            code1 = features,
             device_info = RemoteDeviceInfo(
                 model = info.model,
                 vendor = info.vendor,
@@ -84,7 +94,7 @@ object RemoteMessages {
         ),
     )
 
-    fun setActive() = RemoteMessage(remote_set_active = RemoteSetActive(active = FEATURES))
+    fun setActive(features: Int = FEATURES) = RemoteMessage(remote_set_active = RemoteSetActive(active = features))
 
     fun pingResponse(value: Int) = RemoteMessage(remote_ping_response = RemotePingResponse(val1 = value))
 
@@ -96,12 +106,14 @@ object RemoteMessages {
     }
 
     /**
-     * Replaces the focused field's whole text. Counters come from the TV. The caret is
-     * `length - 1`, as androidtvremote2 (Home Assistant's library, which types on Sony's Google
-     * TVs) sends it: `length` points past the last character, which a field may refuse.
+     * A batch edit carrying [text], with the TV's counters. The caret is left after the text
+     * (`start = end = length`), as androidtvremote2 (Home Assistant's library, which types on
+     * Sony's Google TVs) sends it today: "the text is inserted at the cursor, which is left
+     * after it". tutti used to send `length - 1`, from an older reading of that library, which
+     * left the caret before the last character, where the next edit of an inserting field landed.
+     * [caret] is a position in the whole field: an insert of a tail passes the field's new length.
      */
-    fun text(text: String, imeCounter: Int, fieldCounter: Int): RemoteMessage {
-        val caret = cursorFor(text)
+    fun text(text: String, imeCounter: Int, fieldCounter: Int, caret: Int = cursorFor(text)): RemoteMessage {
         return RemoteMessage(
             remote_ime_batch_edit = RemoteImeBatchEdit(
                 ime_counter = imeCounter,
@@ -116,8 +128,8 @@ object RemoteMessages {
         )
     }
 
-    /** The batch edit's caret for [text]: its last character, 0 for an empty field. */
-    fun cursorFor(text: String): Int = (text.length - 1).coerceAtLeast(0)
+    /** The batch edit's caret for [text]: after its last character. */
+    fun cursorFor(text: String): Int = text.length
 
     fun appLink(link: String) = RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(app_link = link))
 }
