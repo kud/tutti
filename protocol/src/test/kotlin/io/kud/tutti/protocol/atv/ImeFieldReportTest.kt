@@ -179,4 +179,31 @@ class ImeFieldReportTest {
         }
         assertEquals(emptyList(), tv.keys)
     }
+
+    @Test
+    fun `a report that matches none of the texts still on their way never takes the phone field back`() {
+        var state = session.reduce(RemoteState(ready = true, currentApp = "com.example.tv"), RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(
+            app_info = RemoteAppInfo(counter = 7, app_package = "com.example.tv"),
+            text_field_status = io.kud.tutti.protocol.atv.proto.remote.RemoteTextFieldStatus(counter_field = 3, value_ = ""),
+        ))).state
+        for (text in listOf("hello", "hello ", "hello w")) state = session.type(state, text).state
+        fun report(text: String) = RemoteMessage(
+            remote_ime_batch_edit = RemoteImeBatchEdit(
+                ime_counter = 7,
+                field_counter = 4,
+                edit_info = listOf(RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(text.length, text.length, text))),
+            ),
+        )
+        state = session.reduce(state, report("hello")).state
+        // "hello " reported in the field's own form: it matches nothing still on its way.
+        state = session.reduce(state, report("hello")).state
+        assertEquals("hello w", state.ime?.text, "the phone field keeps what was typed")
+        val next = session.type(state, "hello wo").messages.single().remote_ime_batch_edit!!
+        assertEquals("hello wo", next.edit_info.single().text_field_status!!.value_)
+        // Once nothing of ours is pending, the TV's own change is followed again.
+        state = session.reduce(session.type(state, "hello wo").state, report("hello w")).state
+        state = session.reduce(state, report("hello wo")).state
+        state = session.reduce(state, report("hello world")).state
+        assertEquals("hello world", state.ime?.text)
+    }
 }

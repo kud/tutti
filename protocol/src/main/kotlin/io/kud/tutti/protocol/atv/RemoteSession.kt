@@ -18,7 +18,8 @@ fun RemoteState.disconnected(): RemoteState =
 
 /** Everything tied to one focused field, forgotten when it goes. [ImeStyle] stays: it is the TV's. */
 internal fun RemoteState.fieldGone(): RemoteState = copy(
-    imeSession = false, imeFromInject = false, imeAnswered = false, imeEchoCounters = false, imeResentWith = null, imeDeaf = false, imeTrial = null, imeSentAt = null,
+    imeSession = false, imeFromInject = false, imeAnswered = false, imeEchoCounters = false, imeResentWith = null,
+    imeProbing = false, echoImeCounter = null, echoFieldCounter = null, imeDeaf = false, imeTrial = null, imeSentAt = null,
     tvText = "", tvSaid = "", caretOff = false, keyed = "", keyedAsked = "",
 )
 
@@ -108,6 +109,12 @@ data class RemoteState(
     val imeAnswered: Boolean = false,
     /** This field never answered an edit: text goes as key presses. */
     val imeDeaf: Boolean = false,
+    /**
+     * Edits went out with the TV keyboard's input-session counter before the TV named a field
+     * (it may never announce one): the first answer makes the field live, no answer in
+     * [RemoteSession.ACK_UNKNOWN_MS] sends the text as key presses.
+     */
+    val imeProbing: Boolean = false,
     /** What the TV's field will hold once everything sent lands. */
     val tvText: String = "",
     /** The last text the TV itself reported for the field. */
@@ -312,7 +319,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         val firstEcho = if (now != null && sentAt != null && !state.imeAnswered) now - sentAt else state.imeFirstEchoMs
         val answered = state.copy(
             imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text,
-            imeResentWith = null, imeFirstEchoMs = firstEcho,
+            imeResentWith = null, imeFirstEchoMs = firstEcho, imeProbing = false,
         )
         val trial = state.imeTrial
         if (trial != null && text in trial.sent) {
@@ -334,6 +341,14 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             return RemoteStep(sent.state, sent.messages)
         }
         if (text in state.imeEchoes) return RemoteStep(echo(answered, text))
+        if (state.imeEchoes.isNotEmpty()) {
+            // A report that matches none of our texts while some of them are still on their way:
+            // the field saying it in its own form, or an older state. Never the truth over what
+            // the phone shows, or the phone field went back and the next keystroke deleted on the
+            // TV what had just been typed (Erwann, 2026-12-18: « ça écrit, puis ça l'enlève »).
+            // Once nothing of ours is pending, the TV's own changes are followed again.
+            return RemoteStep(state.copy(imeSession = true, imeAnswered = true, imeProbing = false, tvSaid = text, imeFirstEchoMs = firstEcho))
+        }
         if (trial != null) {
             // Something else while we wait: the TV's own change. The trial is moot.
             val ime = (state.ime ?: ImeField("", "", 0, 0)).copy(text = text, selectionStart = start, selectionEnd = end)
@@ -373,7 +388,12 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             s = deaf.state
             lead = deaf.messages
         }
-        if (!s.imeSession || s.imeDeaf) return typeKeys(s, text).let { it.copy(messages = lead + it.messages) }
+        // No field named yet, but the TV's keyboard gave its input-session counter: an edit first
+        // (androidtvremote2 types this way), keys only if it goes unanswered. Key presses first
+        // did nothing on a focused field with the TV's keyboard up (Erwann, 2026-12-18).
+        val probing = !s.imeSession && !s.imeDeaf && (s.imeCounterOwn || s.imeProbing)
+        if ((!s.imeSession && !probing) || s.imeDeaf) return typeKeys(s, text).let { it.copy(messages = lead + it.messages) }
+        if (probing) s = s.copy(imeProbing = true)
         val asked = s.ime?.text ?: s.imeEchoes.lastOrNull()
         if (asked == text) return TypeStep(s, emptyList())
         val mirrored = s.copy(ime = s.ime?.copy(text = text, selectionStart = text.length, selectionEnd = text.length))
@@ -401,14 +421,29 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
 
     private fun unanswered(state: RemoteState, now: Long): Boolean {
         val sentAt = state.imeSentAt ?: return false
-        return state.imeSession && !state.imeAnswered && !state.imeDeaf && now - sentAt >= ackMs(state)
+        return (state.imeSession || state.imeProbing) && !state.imeAnswered && !state.imeDeaf && now - sentAt >= ackMs(state)
     }
 
-    /** A field that has answered went [ACK_MS] without answering again, and nothing was resent yet. */
+    /**
+     * An edit went unanswered: after [RESEND_MS] when the other counter set differs (the field's
+     * own against its latest batch edit's), after [ACK_MS] on a field that has answered before.
+     * Once per stall.
+     */
     private fun stalled(state: RemoteState, now: Long): Boolean {
         val sentAt = state.imeSentAt ?: return false
-        return state.imeAnswered && !state.imeDeaf && state.imeResentWith == null && now - sentAt >= ACK_MS
+        if (state.imeDeaf || state.imeResentWith != null || !state.imeSession) return false
+        val waited = now - sentAt
+        val differs = alternate(state) != (state.imeCounter to state.fieldCounter)
+        return (differs && waited >= RESEND_MS) || (state.imeAnswered && waited >= ACK_MS)
     }
+
+    /** The counter set the field is not using: the latest batch edit's, or back to its own. */
+    private fun alternate(state: RemoteState): Pair<Int, Int> =
+        if (state.imeEchoCounters) {
+            (state.ownImeCounter ?: state.imeCounter) to (state.ownFieldCounter ?: state.fieldCounter)
+        } else {
+            (state.echoImeCounter ?: state.imeCounter) to (state.echoFieldCounter ?: state.fieldCounter)
+        }
 
     /**
      * The field answered before, then went quiet: its edits may carry counters it no longer
@@ -416,8 +451,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
      * back to the field's own), never wiped and never as keys. Whichever is answered stays.
      */
     private fun resend(state: RemoteState, now: Long): TypeStep {
-        val ime = if (state.imeEchoCounters) state.ownImeCounter ?: state.imeCounter else state.echoImeCounter ?: state.imeCounter
-        val field = if (state.imeEchoCounters) state.ownFieldCounter ?: state.fieldCounter else state.echoFieldCounter ?: state.fieldCounter
+        val (ime, field) = alternate(state)
         val target = state.ime?.text ?: state.tvText
         // Replacing: the whole text. Inserting: from what the TV last confirmed, caret to the end first.
         val inserts = state.imeStyle == ImeStyle.INSERT
@@ -437,14 +471,15 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
      * an empty field does nothing, and nothing typed earlier can come back doubled.
      */
     private fun deafen(state: RemoteState): TypeStep {
-        val holds = maxOf(state.tvText.length, state.tvSaid.length)
+        // With no field ever named, nothing of ours can be in the box: no delete, only the keys.
+        val holds = if (state.imeSession) maxOf(state.tvText.length, state.tvSaid.length) else 0
         val clear = buildList {
             if (holds > 0) {
                 add(RemoteMessages.key(V2Key.MOVE_END)!!)
                 repeat(holds) { add(RemoteMessages.key(V2Key.DEL)!!) }
             }
         }
-        val deaf = state.copy(imeDeaf = true, imeEchoes = emptyList(), imeTrial = null, imeSentAt = null, keyed = "", keyedAsked = "")
+        val deaf = state.copy(imeDeaf = true, imeProbing = false, imeEchoes = emptyList(), imeTrial = null, imeSentAt = null, keyed = "", keyedAsked = "")
         return TypeStep(deaf, clear)
     }
 
@@ -520,6 +555,10 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
 
         /** How long an edit into a field that has never answered may go unanswered. */
         fun ackMs(state: RemoteState): Long =
-            if (state.imeAnswered || state.imeCounterOwn || state.echoImeCounter != null) ACK_MS else ACK_UNKNOWN_MS
+            when {
+                state.imeProbing && !state.imeSession -> ACK_UNKNOWN_MS
+                state.imeAnswered || state.imeCounterOwn || state.echoImeCounter != null -> ACK_MS
+                else -> ACK_UNKNOWN_MS
+            }
     }
 }

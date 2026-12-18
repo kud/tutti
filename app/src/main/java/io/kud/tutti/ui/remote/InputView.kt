@@ -129,6 +129,8 @@ fun InputView(
     onLeave: () -> Unit,
     onTypingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** Text goes to the TV as key presses (no input session there): the status line says so. */
+    byKeys: Boolean = false,
 ) {
     val haptics = rememberHaptics()
     val resources = LocalResources.current
@@ -243,7 +245,7 @@ fun InputView(
                 ) { text ->
                     Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                StatusLine(phase, mode.sent, tvName)
+                StatusLine(phase, mode.sent, tvName, byKeys)
             }
         }
     }
@@ -599,13 +601,14 @@ private class HeldKey {
 
 /** The field's state in a mark and words: a dot, a ring, a check, a slashed ring. Never colour. */
 @Composable
-private fun StatusLine(phase: FieldPhase, sent: Boolean, tvName: String) {
+private fun StatusLine(phase: FieldPhase, sent: Boolean, tvName: String, byKeys: Boolean = false) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    val text = when (phase) {
-        FieldPhase.LIVE -> stringResource(R.string.keyboard_live)
-        FieldPhase.WAITING -> stringResource(R.string.keyboard_waiting)
-        FieldPhase.CLOSED -> stringResource(if (sent) R.string.keyboard_sent_closed else R.string.keyboard_closed)
-        FieldPhase.UNREACHABLE -> stringResource(R.string.keyboard_unreachable, tvName)
+    val text = when {
+        byKeys && (phase == FieldPhase.LIVE || phase == FieldPhase.WAITING) -> stringResource(R.string.keyboard_by_keys)
+        phase == FieldPhase.LIVE -> stringResource(R.string.keyboard_live)
+        phase == FieldPhase.WAITING -> stringResource(R.string.keyboard_waiting)
+        phase == FieldPhase.CLOSED -> stringResource(if (sent) R.string.keyboard_sent_closed else R.string.keyboard_closed)
+        else -> stringResource(R.string.keyboard_unreachable, tvName)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (phase == FieldPhase.CLOSED) {

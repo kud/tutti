@@ -103,6 +103,7 @@ class AtvRemote(
                             replies = step.replies
                             step.state
                         }
+                        imeWire.received(message, mutableState.value, now())
                         replies.forEach { write(conn, it) }
                         message.remote_voice_begin?.let { begin ->
                             voiceStep { VoiceSession.begin(it, begin.session_id, now()) }
@@ -230,6 +231,9 @@ class AtvRemote(
     /** The key held by [holdKey] comes up (END_LONG). */
     suspend fun releaseKey(keyCode: Int): Boolean = sendKey(keyCode, KeyDirection.END_LONG)
 
+    /** The last typing frames both ways, for the diagnostic report. */
+    val imeWire = ImeWireLog()
+
     private val typing = ArrayDeque<RemoteMessage>()
     private val typingLock = Mutex()
 
@@ -332,6 +336,7 @@ class AtvRemote(
     private suspend fun write(conn: TlsConnection, message: RemoteMessage) {
         val bytes = Framing.frame(message.encode())
         writeLock.withLock { conn.send(bytes) }
+        imeWire.sent(message, now())
     }
 
     companion object {
