@@ -542,6 +542,7 @@ fun RemoteScreen(
                     mode = input,
                     phase = InputRules.phase(input, tvReachable),
                     tvName = state.devices.tv?.name.orEmpty(),
+                    byKeys = state.remote.imeDeaf || (!state.remote.imeSession && !state.remote.imeProbing && state.remote.keyed.isNotEmpty()),
                     volume = state.volume.takeIf { state.bar.connected },
                     onText = ::typeText,
                     onEnter = {
@@ -552,7 +553,10 @@ fun RemoteScreen(
                     onSelectHold = ::holdSelect,
                     onDirectionHold = ::holdDirection,
                     onHoldRenew = ::renewHold,
-                    onLeave = { input = InputRules.leave(input) },
+                    onLeave = {
+                        controller.flushText()
+                        input = InputRules.leave(input)
+                    },
                     onTypingChange = { controller.typing = it },
                     modifier = Modifier.statusBarsPadding().navigationBarsPadding().imePadding(),
                 )

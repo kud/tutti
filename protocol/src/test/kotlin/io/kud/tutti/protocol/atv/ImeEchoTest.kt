@@ -195,7 +195,7 @@ class ImeEchoTest {
             state = step.state
             step.messages.forEach { tv.receive(it)?.let(echoes::add) }
         }
-        // The second letter is the style trial: the rest waits for its echo, then goes as one.
+        // The second letter is the style trial: the rest go at once, never waiting for its echo.
         while (echoes.isNotEmpty()) {
             val step = session.reduce(state, echoes.removeAt(0))
             state = step.state
@@ -203,7 +203,7 @@ class ImeEchoTest {
             assertEquals("bravia", state.ime?.text)
         }
         assertEquals(ImeStyle.REPLACE, state.imeStyle)
-        assertEquals(listOf("b", "br", "bravia"), tv.taken)
+        assertEquals(listOf("b", "br", "bra", "brav", "bravi", "bravia"), tv.taken)
         assertEquals("bravia", tv.text)
         assertEquals(emptyList(), state.imeEchoes)
     }
@@ -232,8 +232,8 @@ class ImeEchoTest {
         }
         assertEquals("the ", state.ime?.text)
         assertEquals("the ", tv.text)
-        // "te" is the style trial; what was typed meanwhile goes as its newest text only.
-        assertEquals(listOf("t", "te", "the "), tv.taken)
+        // "te" is the style trial; what was typed meanwhile goes at once all the same.
+        assertEquals(listOf("t", "te", "teh", "te", "the "), tv.taken)
     }
 
     @Test
@@ -260,8 +260,9 @@ class ImeEchoTest {
     fun `typed before the tv reported any field, the first characters land and the echo opens the field`() {
         val tv = FakeTv(imeCounter = 12, fieldCounter = 4)
         // Only the key inject that starts the TV's keyboard: no show request, no batch edit yet.
+        // That is a focused field already (2026-12-18): the view opens on it.
         var state = session.reduce(RemoteState(ready = true, currentApp = "com.example.tv"), tv.focus().first()).state
-        assertEquals(null, state.ime)
+        assertEquals("", state.ime?.text)
         var step = session.type(state, "p")
         state = step.state
         val early = tv.receive(step.messages.single())!!

@@ -1685,6 +1685,9 @@ class TuttiController @Inject constructor(
     /** Returns what the TV can't take: characters with no key, when the TV's box only takes key presses. */
     fun text(text: String): List<Char> = atv.type(text)
 
+    /** Leaving the keyboard: text still held by the debounce goes to the TV now. */
+    fun flushText() = atv.flushTyping()
+
     // region voice
 
     private val mic = VoiceCapture(context)
@@ -1919,6 +1922,9 @@ class TuttiController @Inject constructor(
             field = value
             if (value != null) AppLog.events.record(EventLog.Kind.LAUNCH, value)
         }
+
+    /** The last typing frames on the TV's remote link (counters and lengths, never the text). */
+    val imeWireLines: List<String> get() = atv.imeWire.lines()
 
     /** A scene's launch: straight to the routes, since the scene has woken the TV and shows its own progress. */
     private suspend fun launchDirect(packageName: String): Boolean = launchWithResult(packageName).ok
