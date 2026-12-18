@@ -97,8 +97,14 @@ class AtvRemote(
                         } catch (e: IOException) {
                             continue
                         }
-                        // The TV changing field (or app): what was being held goes first, to the field it was typed for.
-                        if (message.remote_ime_show_request != null || message.remote_ime_key_inject != null) flushTyping()
+                        // The TV changing field (or app): what was being held goes first, to the field it
+                        // was typed for. The reducer is pure, so a dry run tells; the same field announced
+                        // again (a show request after the keyboard's start) changes nothing and flushes nothing.
+                        if (message.remote_ime_show_request != null || message.remote_ime_key_inject != null) {
+                            val before = mutableState.value
+                            val after = session.reduce(before, message, now()).state
+                            if (after.imeShows != before.imeShows || after.currentApp != before.currentApp || (before.ime != null && after.ime == null)) flushTyping()
+                        }
                         var replies: List<RemoteMessage> = emptyList()
                         mutableState.update { current ->
                             val step = session.reduce(current, message, now())
