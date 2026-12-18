@@ -1915,13 +1915,13 @@ class TuttiController @Inject constructor(
 
     /** The last launch's redacted trace, for the developer diagnostic. */
     @Volatile var lastLaunchTrace: String? = null
-
-    /** The last typing frames on the TV's remote link (counters and lengths, never the text). */
-    val imeWireLines: List<String> get() = atv.imeWire.lines()
         private set(value) {
             field = value
             if (value != null) AppLog.events.record(EventLog.Kind.LAUNCH, value)
         }
+
+    /** The last typing frames on the TV's remote link (counters and lengths, never the text). */
+    val imeWireLines: List<String> get() = atv.imeWire.lines()
 
     /** A scene's launch: straight to the routes, since the scene has woken the TV and shows its own progress. */
     private suspend fun launchDirect(packageName: String): Boolean = launchWithResult(packageName).ok
