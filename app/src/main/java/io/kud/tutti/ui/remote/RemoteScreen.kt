@@ -483,9 +483,13 @@ fun RemoteScreen(
     LaunchedEffect(soundShown) {
         if (!soundShown && sheet.bottomSheetState.currentValue == SheetValue.Expanded) sheet.bottomSheetState.partialExpand()
     }
+    // The remote stands on one floor, bar or not (Erwann, 2026-12-18: « exactement pareil que avec
+    // la soundbar »): the Sound sheet's peek height above the gesture bar. With a bar the peek fills
+    // it; without one it stays empty, so nothing slides down into the room the sheet would take.
+    val remoteFloor = SHEET_PEEK + navigationInset
     BottomSheetScaffold(
         scaffoldState = sheet,
-        sheetPeekHeight = if (inputOpen || editing || !soundShown) 0.dp else SHEET_PEEK + navigationInset,
+        sheetPeekHeight = if (inputOpen || editing || !soundShown) 0.dp else remoteFloor,
         sheetSwipeEnabled = !editing && !inputOpen && soundShown,
         sheetDragHandle = if (soundShown) ({ BottomSheetDefaults.DragHandle() }) else null,
         sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -528,7 +532,9 @@ fun RemoteScreen(
                 }
             },
             label = "input view",
-            modifier = Modifier.fillMaxSize().padding(padding),
+            // The scaffold's bottom padding is the peek, which a missing bar takes to 0: each view
+            // keeps its own floor instead (remoteFloor; the input view its insets).
+            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
         ) { open ->
             if (open) {
                 InputView(
@@ -559,7 +565,8 @@ fun RemoteScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .statusBarsPadding(),
+                    .statusBarsPadding()
+                    .padding(bottom = remoteFloor),
             ) {
                 // One bar at every width (TopBar.kt; Erwann, 2026-10-25): the chip, the "⋮" against it,
                 // a clear gap, then Power at the far edge.
