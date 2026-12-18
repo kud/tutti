@@ -547,7 +547,10 @@ fun RemoteScreen(
                     onSelectHold = ::holdSelect,
                     onDirectionHold = ::holdDirection,
                     onHoldRenew = ::renewHold,
-                    onLeave = { input = InputRules.leave(input) },
+                    onLeave = {
+                        controller.flushText()
+                        input = InputRules.leave(input)
+                    },
                     onTypingChange = { controller.typing = it },
                     modifier = Modifier.statusBarsPadding().navigationBarsPadding().imePadding(),
                 )

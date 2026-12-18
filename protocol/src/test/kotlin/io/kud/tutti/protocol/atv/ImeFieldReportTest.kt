@@ -117,6 +117,13 @@ class ImeFieldReportTest {
     }
 
     @Test
+    fun `the handshake declares the ime feature, as androidtvremote2 does`() {
+        val ime = 1 shl 2
+        assertTrue(RemoteMessages.configure(ClientDeviceInfo()).remote_configure!!.code1 and ime != 0)
+        assertTrue(RemoteMessages.setActive().remote_set_active!!.active and ime != 0)
+    }
+
+    @Test
     fun `a field the tv never announced takes an edit first, not a key press`() {
         val tv = Tv()
         val link = Link(session, tv, session.reduce(RemoteState(ready = true, currentApp = "com.example.tv"), keyboardStarts(7)).state)
