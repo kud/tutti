@@ -41,7 +41,7 @@ class LanLinkTest {
     }
 
     @Test
-    fun `the vm first, the wifi later: the device moves to the wifi`() {
+    fun `the vm first and the wifi later moves the device to the wifi`() {
         val link = LanLink()
         link.lanAvailable(7, ethernet, vmReach)
         assertNull(link.route(tv).handle, "the vm does not cover the tv: unbound")
