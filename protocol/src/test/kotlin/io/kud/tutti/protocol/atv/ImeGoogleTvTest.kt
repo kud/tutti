@@ -1,0 +1,244 @@
+package io.kud.tutti.protocol.atv
+
+import io.kud.tutti.protocol.atv.proto.remote.RemoteAppInfo
+import io.kud.tutti.protocol.atv.proto.remote.RemoteEditInfo
+import io.kud.tutti.protocol.atv.proto.remote.RemoteImeBatchEdit
+import io.kud.tutti.protocol.atv.proto.remote.RemoteImeKeyInject
+import io.kud.tutti.protocol.atv.proto.remote.RemoteImeObject
+import io.kud.tutti.protocol.atv.proto.remote.RemoteImeShowRequest
+import io.kud.tutti.protocol.atv.proto.remote.RemoteMessage
+import io.kud.tutti.protocol.atv.proto.remote.RemoteTextFieldStatus
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Erwann, 2026-12-18: « il faudrait corriger le clavier sur tutti, il marche pas bien, il devrait
+ * mieux marcher un peu comme dans Google Home ou Google TV ». Each test reproduces one cause
+ * found in the code: the caret left before the last character, counters taken from echoes over
+ * the field's own, a slow echo turning typing into a wipe and key presses, and letters held
+ * back while the TV's editing style was being learnt.
+ *
+ * [SlowTv] is a field on a clock: it answers each edit after [SlowTv.echoMs] (a BRAVIA under
+ * load), replacing or inserting, and takes an edit only with its own input-session counter.
+ */
+class ImeGoogleTvTest {
+    private val session = RemoteSession()
+
+    private class SlowTv(var echoMs: Long, val inserts: Boolean = false, var text: String = "") {
+        val imeCounter = 7
+        val fieldCounter = 3
+        var silent = false
+        val keys = mutableListOf<Int>()
+        val refused = mutableListOf<String>()
+        private val pending = mutableListOf<Pair<Long, RemoteMessage>>()
+
+        fun receive(message: RemoteMessage, now: Long) {
+            message.remote_key_inject?.let { key ->
+                val code = key.key_code.value
+                keys += code
+                if (code == V2Key.DEL && text.isNotEmpty()) {
+                    text = text.dropLast(1)
+                    later(now)
+                }
+                return
+            }
+            val edit = message.remote_ime_batch_edit ?: return
+            val value = edit.edit_info.last().text_field_status!!.value_
+            if (edit.ime_counter != imeCounter) {
+                refused += value
+                return
+            }
+            text = if (inserts) text + value else value
+            later(now)
+        }
+
+        private fun later(now: Long) {
+            if (!silent) pending += (now + echoMs) to report()
+        }
+
+        fun due(now: Long): List<RemoteMessage> {
+            val ready = pending.filter { it.first <= now }
+            pending.removeAll(ready)
+            return ready.map { it.second }
+        }
+
+        fun report() = RemoteMessage(
+            remote_ime_batch_edit = RemoteImeBatchEdit(
+                ime_counter = imeCounter,
+                field_counter = fieldCounter + 1,
+                edit_info = listOf(RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(text.length, text.length, text))),
+            ),
+        )
+
+        fun focus(): List<RemoteMessage> = listOf(
+            RemoteMessage(
+                remote_ime_key_inject = RemoteImeKeyInject(
+                    app_info = RemoteAppInfo(counter = imeCounter, app_package = "com.example.tv"),
+                    text_field_status = RemoteTextFieldStatus(counter_field = fieldCounter, value_ = text),
+                ),
+            ),
+            RemoteMessage(
+                remote_ime_show_request = RemoteImeShowRequest(
+                    RemoteTextFieldStatus(counter_field = fieldCounter, value_ = text, start = text.length, end = text.length, label = "Search"),
+                ),
+            ),
+        )
+    }
+
+    private class Link(val session: RemoteSession, val tv: SlowTv) {
+        var state = tv.focus().fold(RemoteState(ready = true, currentApp = "com.example.tv")) { s, m -> session.reduce(s, m).state }
+        var now = 0L
+        val steps = mutableListOf<TypeStep>()
+
+        fun type(text: String, after: Long = 120) {
+            tick(after)
+            val step = session.type(state, text, now)
+            steps += step
+            state = step.state
+            step.messages.forEach { tv.receive(it, now) }
+        }
+
+        /** Time passes in 50 ms steps: due echoes arrive, and the remote's answer watch runs. */
+        fun tick(ms: Long) {
+            val end = now + ms
+            while (now < end) {
+                now = minOf(end, now + 50)
+                tv.due(now).forEach { echo ->
+                    val step = session.reduce(state, echo)
+                    state = step.state
+                    step.replies.forEach { tv.receive(it, now) }
+                }
+                val settled = session.settle(state, now)
+                state = settled.state
+                settled.messages.forEach { tv.receive(it, now) }
+            }
+        }
+
+        fun typeEach(word: String, after: Long = 120) = (1..word.length).forEach { type(word.take(it), after) }
+    }
+
+    @Test
+    fun `a batch edit leaves the caret after its text, as androidtvremote2 sends it`() {
+        val status = RemoteMessages.text("abc", 1, 1).remote_ime_batch_edit!!.edit_info.single().text_field_status!!
+        assertEquals(3, status.start)
+        assertEquals(3, status.end)
+        assertEquals(0, RemoteMessages.text("", 1, 1).remote_ime_batch_edit!!.edit_info.single().text_field_status!!.end)
+    }
+
+    @Test
+    fun `edits carry the field's own counters, never those of an echo`() {
+        var state = RemoteState(ready = true, currentApp = "com.example.tv")
+        state = session.reduce(state, SlowTv(0).focus().first()).state
+        state = session.reduce(
+            state,
+            RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(RemoteTextFieldStatus(counter_field = 4, value_ = "", label = "Search"))),
+        ).state
+        // A late echo of an earlier field, with that field's counters.
+        state = session.reduce(
+            state,
+            RemoteMessage(
+                remote_ime_batch_edit = RemoteImeBatchEdit(
+                    ime_counter = 5,
+                    field_counter = 9,
+                    edit_info = listOf(RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(0, 0, ""))),
+                ),
+            ),
+        ).state
+        val edit = session.type(state, "a").messages.single().remote_ime_batch_edit!!
+        assertEquals(7, edit.ime_counter)
+        assertEquals(4, edit.field_counter)
+    }
+
+    @Test
+    fun `with no counters from the field, a batch edit's are taken`() {
+        val own = RemoteMessage(
+            remote_ime_batch_edit = RemoteImeBatchEdit(
+                ime_counter = 12,
+                field_counter = 6,
+                edit_info = listOf(RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(1, 1, "x"))),
+            ),
+        )
+        val state = session.reduce(RemoteState(ready = true), own).state
+        val edit = session.type(state, "xy").messages.single().remote_ime_batch_edit!!
+        assertEquals(12, edit.ime_counter)
+        assertEquals(6, edit.field_counter)
+    }
+
+    @Test
+    fun `a slow echo after the field has answered never turns typing into keys`() {
+        val link = Link(session, SlowTv(echoMs = 100))
+        link.type("p")
+        link.tick(300)
+        link.tv.echoMs = 2_500
+        link.typeEach("photo")
+        link.tick(3_000)
+        assertEquals(emptyList(), link.tv.keys, "no delete, no key press")
+        assertFalse(link.state.imeDeaf)
+        assertEquals("photo", link.tv.text)
+        assertEquals("photo", link.state.ime?.text)
+    }
+
+    @Test
+    fun `a field that has answered once stays on edits even when it falls silent`() {
+        val link = Link(session, SlowTv(echoMs = 100))
+        link.type("p")
+        link.tick(300)
+        link.tv.silent = true
+        link.typeEach("pizza")
+        link.tick(30_000)
+        assertEquals(emptyList(), link.tv.keys)
+        assertEquals("pizza", link.tv.text)
+    }
+
+    @Test
+    fun `a first echo that takes two and a half seconds keeps the field on edits`() {
+        val link = Link(session, SlowTv(echoMs = 2_500))
+        link.typeEach("news")
+        link.tick(3_000)
+        assertEquals(emptyList(), link.tv.keys)
+        assertFalse(link.state.imeDeaf)
+        assertEquals("news", link.tv.text)
+    }
+
+    @Test
+    fun `typing fast never holds a letter back, in an empty field or one opened with text`() {
+        for (opened in listOf("", "dune")) {
+            val link = Link(session, SlowTv(echoMs = 800, text = opened))
+            val typed = if (opened.isEmpty()) "photo" else "dune 2"
+            (opened.length + 1..typed.length).forEach { link.type(typed.take(it), after = 40) }
+            link.steps.forEach { step -> assertEquals(1, step.messages.size, "opened='$opened': one edit per keystroke, at once") }
+            assertEquals(typed, link.tv.text, "the TV already holds every letter")
+            link.tick(2_000)
+            assertEquals(typed, link.tv.text)
+            assertEquals(typed, link.state.ime?.text)
+            assertEquals(ImeStyle.REPLACE, link.state.imeStyle)
+        }
+    }
+
+    @Test
+    fun `french with accents and capitals reaches the tv intact through batch edits`() {
+        val link = Link(session, SlowTv(echoMs = 2_000))
+        link.typeEach("été à Noël")
+        link.tick(3_000)
+        assertEquals("été à Noël", link.tv.text)
+        assertEquals("été à Noël", link.state.ime?.text)
+        assertEquals(emptyList(), link.tv.keys)
+        assertTrue(link.steps.all { it.dropped.isEmpty() }, "nothing named as untypable")
+    }
+
+    @Test
+    fun `on a tv that inserts, fast typing with slow echoes and no hold still converges`() {
+        val link = Link(session, SlowTv(echoMs = 400, inserts = true))
+        link.typeEach("bravia", after = 60)
+        link.tick(3_000)
+        assertEquals(ImeStyle.INSERT, link.state.imeStyle)
+        assertEquals("bravia", link.tv.text)
+        assertEquals("bravia", link.state.ime?.text)
+        listOf("bravia ", "bravia 8").forEach { link.type(it, after = 60) }
+        link.tick(3_000)
+        assertEquals("bravia 8", link.tv.text)
+        assertEquals("bravia 8", link.state.ime?.text)
+    }
+}
