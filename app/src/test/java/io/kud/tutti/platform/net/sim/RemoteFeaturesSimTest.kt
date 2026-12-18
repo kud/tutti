@@ -90,11 +90,11 @@ class RemoteFeaturesSimTest {
         assertTrue("the TV never took ph", eventually { tv.field == "ph" })
         // Both echoes, the stale "p" included, come back after "ph" was typed.
         Thread.sleep(600)
-        assertEquals("ph", remote.state.value.ime?.text)
+        assertEquals("mirror", "ph", remote.state.value.ime?.text)
         // Typed within the quiet period: one change (AtvRemote.TYPE_QUIET_MS).
-        assertEquals(listOf("ph"), tv.taken.toList())
+        assertEquals("taken", listOf("ph"), tv.taken.toList())
         assertTrue("refused: ${tv.refused}", tv.refused.isEmpty())
-        assertTrue(remote.state.value.imeEchoes.isEmpty())
+        assertTrue("echoes still awaited: ${remote.state.value.imeEchoes}", remote.state.value.imeEchoes.isEmpty())
     }
 
     @Test
