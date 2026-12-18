@@ -69,7 +69,7 @@ class RemoteSessionTest {
     }
 
     @Test
-    fun `ime show opens the field and batch edits update counters and text`() {
+    fun `ime show opens the field, its counter outranks a batch edit's, and edits leave the caret after the text`() {
         val show = RemoteMessage(
             remote_ime_show_request = RemoteImeShowRequest(
                 remote_text_field_status = RemoteTextFieldStatus(counter_field = 5, value_ = "", label = "Rechercher sur YouTube"),
@@ -87,14 +87,14 @@ class RemoteSessionTest {
             ),
         )
         state = session.reduce(state, edit).state
-        assertEquals(9, state.imeCounter)
-        assertEquals(6, state.fieldCounter)
+        assertEquals(9, state.imeCounter, "no key inject gave one: the batch edit's is the fallback")
+        assertEquals(5, state.fieldCounter, "the show request's stays")
         assertEquals("arte", state.ime?.text)
 
         val out = RemoteMessages.text("arte concert", state.imeCounter, state.fieldCounter).remote_ime_batch_edit
         assertNotNull(out)
         assertEquals(9, out.ime_counter)
-        assertEquals(11, out.edit_info.single().text_field_status?.start)
+        assertEquals(12, out.edit_info.single().text_field_status?.start)
     }
 
     @Test

@@ -96,9 +96,11 @@ object RemoteMessages {
     }
 
     /**
-     * Replaces the focused field's whole text. Counters come from the TV. The caret is
-     * `length - 1`, as androidtvremote2 (Home Assistant's library, which types on Sony's Google
-     * TVs) sends it: `length` points past the last character, which a field may refuse.
+     * A batch edit carrying [text], with the TV's counters. The caret is left after the text
+     * (`start = end = length`), as androidtvremote2 (Home Assistant's library, which types on
+     * Sony's Google TVs) sends it today: "the text is inserted at the cursor, which is left
+     * after it". tutti used to send `length - 1`, from an older reading of that library, which
+     * left the caret before the last character, where the next edit of an inserting field landed.
      */
     fun text(text: String, imeCounter: Int, fieldCounter: Int): RemoteMessage {
         val caret = cursorFor(text)
@@ -116,8 +118,8 @@ object RemoteMessages {
         )
     }
 
-    /** The batch edit's caret for [text]: its last character, 0 for an empty field. */
-    fun cursorFor(text: String): Int = (text.length - 1).coerceAtLeast(0)
+    /** The batch edit's caret for [text]: after its last character. */
+    fun cursorFor(text: String): Int = text.length
 
     fun appLink(link: String) = RemoteMessage(remote_app_link_launch_request = RemoteAppLinkLaunchRequest(app_link = link))
 }
