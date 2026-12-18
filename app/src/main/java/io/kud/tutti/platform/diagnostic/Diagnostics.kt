@@ -165,6 +165,8 @@ class Diagnostics @Inject constructor(
                 macKnown = ui.devices.tv?.mac != null,
             ),
             "live session" to "remote ${links.tv}, rest ${links.rest}, bar ${links.bar}, voice zoom shown ${yes(ui.voiceZoomAvailable)}",
+            // How long the TV took to answer a field's first edit: what RemoteSession.ACK_MS is tuned on.
+            "tv first echo" to (ui.remote.imeFirstEchoMs?.let { "$it ms" } ?: "none timed"),
             // The int5 probe: what the TV sends beside its field's text. The label goes by length only.
             // The kind is int5 read as an Android input type: inferred, reported to be proven (ImeFieldKind).
             "tv text field" to (ui.remote.imeProbe?.let { "int5 ${it.int5}, kind ${ImeFieldKind.of(it.int5)} (inferred), label ${Redact.secret(it.label)}" } ?: "none seen"),

@@ -13,11 +13,12 @@ fun RemoteState.disconnected(): RemoteState =
     copy(
         ready = false, ime = null, imeEchoes = emptyList(), powered = null, volume = null,
         imeCounterOwn = false, fieldCounterOwn = false,
+        ownImeCounter = null, ownFieldCounter = null, echoImeCounter = null, echoFieldCounter = null,
     ).fieldGone()
 
 /** Everything tied to one focused field, forgotten when it goes. [ImeStyle] stays: it is the TV's. */
 internal fun RemoteState.fieldGone(): RemoteState = copy(
-    imeSession = false, imeFromInject = false, imeAnswered = false, imeDeaf = false, imeTrial = null, imeSentAt = null,
+    imeSession = false, imeFromInject = false, imeAnswered = false, imeEchoCounters = false, imeResentWith = null, imeDeaf = false, imeTrial = null, imeSentAt = null,
     tvText = "", tvSaid = "", caretOff = false, keyed = "", keyedAsked = "",
 )
 
@@ -66,6 +67,18 @@ data class RemoteState(
      */
     val imeCounterOwn: Boolean = false,
     val fieldCounterOwn: Boolean = false,
+    /** The counters the field gave, kept apart, and the latest batch edit's. */
+    val ownImeCounter: Int? = null,
+    val ownFieldCounter: Int? = null,
+    val echoImeCounter: Int? = null,
+    val echoFieldCounter: Int? = null,
+    /**
+     * This field takes its counters from the TV's latest batch edit (sofa-remote's reading):
+     * learnt when the text, sent again with those after a stall, was answered.
+     */
+    val imeEchoCounters: Boolean = false,
+    /** A stalled field's text went again with these counters; the next answer says they work. */
+    val imeResentWith: Pair<Int, Int>? = null,
     /**
      * One per show request: a field the TV opened. Batch edits move [fieldCounter] too, so this
      * is what tells a new field from the same one being typed in.
@@ -158,6 +171,8 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 // As androidtvremote2: every key inject says afresh whether the field gave counters.
                 imeCounterOwn = injectIme != 0,
                 fieldCounterOwn = injectField != 0,
+                ownImeCounter = injectIme.takeIf { it != 0 },
+                ownFieldCounter = injectField.takeIf { it != 0 },
             )
             val status = inject.text_field_status ?: return RemoteStep(counted)
             // A field in the inject is the TV's keyboard starting on it: the field is focused
@@ -187,7 +202,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 tvSaid = status.value_,
                 caretOff = status.end in 0 until status.value_.length,
             )
-            return adopt(state, opened)
+            return adopt(state, opened, now)
         }
         message.remote_ime_show_request?.let { show ->
             val field = show.remote_text_field_status
@@ -196,7 +211,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             // edit. Our own text coming back that way is an echo of the same field, never a new
             // one: counting it as one reset the phone field and buzzed on every keystroke.
             if (state.ime != null && isOurs(state, field.value_)) {
-                return heard(state.copy(fieldCounter = field.counter_field, fieldCounterOwn = true), field.value_, field.start, field.end)
+                return heard(state.copy(fieldCounter = field.counter_field, fieldCounterOwn = true, ownFieldCounter = field.counter_field), field.value_, field.start, field.end, now)
             }
             // The show request that follows a key inject's field is the same field: no new
             // field, no hand-over that would reset what is being typed.
@@ -208,6 +223,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                         imeProbe = ImeProbe(field.int5, field.label),
                         imeFromInject = false,
                         fieldCounterOwn = true,
+                        ownFieldCounter = field.counter_field,
                         caretOff = field.end in 0 until field.value_.length,
                     ),
                 )
@@ -218,6 +234,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                     ime = ImeField(field.value_, field.label, field.start, field.end),
                     fieldCounter = field.counter_field,
                     fieldCounterOwn = true,
+                    ownFieldCounter = field.counter_field,
                     imeProbe = ImeProbe(field.int5, field.label),
                     imeShows = state.imeShows + 1,
                     imeEchoes = emptyList(),
@@ -226,18 +243,36 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                     tvSaid = field.value_,
                     caretOff = field.end in 0 until field.value_.length,
                 ),
+                now,
             )
         }
         message.remote_ime_batch_edit?.let { edit ->
             val latest = edit.edit_info.lastOrNull()?.text_field_status
             // Only a fallback: an echo can carry an older field's counters, and an edit sent
-            // with them is dropped by the TV.
+            // with them is dropped by the TV. Unless the field has shown it wants the latest
+            // ones: text sent again with the other set after a stall was answered, so that set
+            // is the field's from here.
+            val switched = state.imeResentWith != null
+            val fromEcho = if (switched) !state.imeEchoCounters else state.imeEchoCounters
             val counted = state.copy(
-                imeCounter = if (state.imeCounterOwn) state.imeCounter else edit.ime_counter,
-                fieldCounter = if (state.fieldCounterOwn) state.fieldCounter else edit.field_counter,
+                echoImeCounter = edit.ime_counter,
+                echoFieldCounter = edit.field_counter,
+                imeEchoCounters = fromEcho,
+                imeCounter = when {
+                    fromEcho -> edit.ime_counter
+                    switched -> state.ownImeCounter ?: state.imeCounter
+                    state.imeCounterOwn -> state.imeCounter
+                    else -> edit.ime_counter
+                },
+                fieldCounter = when {
+                    fromEcho -> edit.field_counter
+                    switched -> state.ownFieldCounter ?: state.fieldCounter
+                    state.fieldCounterOwn -> state.fieldCounter
+                    else -> edit.field_counter
+                },
             )
             if (latest == null) return RemoteStep(counted)
-            return heard(counted, latest.value_, latest.start, latest.end)
+            return heard(counted, latest.value_, latest.start, latest.end, now)
         }
         message.remote_start?.let { return RemoteStep(state.copy(powered = it.started)) }
         message.remote_set_volume_level?.let {
@@ -252,13 +287,13 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
      * opened from the Keyboard key, no session yet) may have gone only to wake the TV's
      * keyboard: what the phone shows goes again as one edit, unless the field already holds it.
      */
-    private fun adopt(before: RemoteState, opened: RemoteState): RemoteStep {
+    private fun adopt(before: RemoteState, opened: RemoteState, now: Long?): RemoteStep {
         val pending = before.keyedAsked
         val holds = opened.tvText
         if (before.imeSession || pending.isEmpty() || pending == holds) return RemoteStep(opened)
         val mirrored = opened.copy(ime = opened.ime?.copy(text = pending, selectionStart = pending.length, selectionEnd = pending.length))
         val sent = send(mirrored, pending)
-        return RemoteStep(sent.state, sent.messages)
+        return RemoteStep(sent.state.copy(imeSentAt = now ?: 0L), sent.messages)
     }
 
     private fun isOurs(state: RemoteState, text: String): Boolean {
@@ -268,12 +303,17 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
     }
 
     /** The TV reported its field's text [text]: an echo of ours, the answer to a trial, or its own change. */
-    private fun heard(state: RemoteState, text: String, start: Int, end: Int): RemoteStep {
+    private fun heard(state: RemoteState, text: String, start: Int, end: Int, now: Long?): RemoteStep {
         // Typing by keys, the field reporting each key as it lands (or a late echo of an edit
         // that did land after all, which the keys retyped from empty): ours, not the TV's change.
         // Following it would pull the phone field back mid-word.
         if (state.imeDeaf && state.keyed.startsWith(text)) return RemoteStep(state.copy(tvSaid = text))
-        val answered = state.copy(imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text)
+        val sentAt = state.imeSentAt
+        val firstEcho = if (now != null && sentAt != null && !state.imeAnswered) now - sentAt else state.imeFirstEchoMs
+        val answered = state.copy(
+            imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text,
+            imeResentWith = null, imeFirstEchoMs = firstEcho,
+        )
         val trial = state.imeTrial
         if (trial != null && text in trial.sent) {
             // The TV holds one of our texts exactly: it replaces.
@@ -287,7 +327,8 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             // insert, and expect the reports still on their way.
             val learnt = answered.copy(
                 imeStyle = ImeStyle.INSERT, imeTrial = null, imeEchoes = inserted.drop(landed + 1),
-                tvText = inserted.last(), caretOff = false,
+                // The trial's whole-text edits left the caret at their own length, mid-field.
+                tvText = inserted.last(), caretOff = true,
             )
             val sent = send(learnt, trial.sent.last())
             return RemoteStep(sent.state, sent.messages)
@@ -337,9 +378,8 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         if (asked == text) return TypeStep(s, emptyList())
         val mirrored = s.copy(ime = s.ime?.copy(text = text, selectionStart = text.length, selectionEnd = text.length))
         val sent = send(mirrored, text)
-        // Only a field that has never answered is timed: one that has stays on edits.
-        val sentAt = if (s.imeAnswered) null else s.imeSentAt ?: now
-        return TypeStep(sent.state.copy(imeSentAt = sentAt), sent.messages)
+        // Timed: a field that never answers gets keys, one that stalls gets the text again once.
+        return TypeStep(sent.state.copy(imeSentAt = s.imeSentAt ?: now), sent.messages)
     }
 
     /**
@@ -350,6 +390,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
      * that has answered once is never timed.
      */
     fun settle(state: RemoteState, now: Long): TypeStep {
+        if (stalled(state, now)) return resend(state, now)
         if (!unanswered(state, now)) return TypeStep(state, emptyList())
         // What the phone shows: the newest edit sent.
         val target = state.tvText
@@ -360,7 +401,33 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
 
     private fun unanswered(state: RemoteState, now: Long): Boolean {
         val sentAt = state.imeSentAt ?: return false
-        return state.imeSession && !state.imeAnswered && !state.imeDeaf && now - sentAt >= ACK_MS
+        return state.imeSession && !state.imeAnswered && !state.imeDeaf && now - sentAt >= ackMs(state)
+    }
+
+    /** A field that has answered went [ACK_MS] without answering again, and nothing was resent yet. */
+    private fun stalled(state: RemoteState, now: Long): Boolean {
+        val sentAt = state.imeSentAt ?: return false
+        return state.imeAnswered && !state.imeDeaf && state.imeResentWith == null && now - sentAt >= ACK_MS
+    }
+
+    /**
+     * The field answered before, then went quiet: its edits may carry counters it no longer
+     * takes. The phone's text goes once more, whole, with the other set (the latest echo's, or
+     * back to the field's own), never wiped and never as keys. Whichever is answered stays.
+     */
+    private fun resend(state: RemoteState, now: Long): TypeStep {
+        val ime = if (state.imeEchoCounters) state.ownImeCounter ?: state.imeCounter else state.echoImeCounter ?: state.imeCounter
+        val field = if (state.imeEchoCounters) state.ownFieldCounter ?: state.fieldCounter else state.echoFieldCounter ?: state.fieldCounter
+        val target = state.ime?.text ?: state.tvText
+        // Replacing: the whole text. Inserting: from what the TV last confirmed, caret to the end first.
+        val inserts = state.imeStyle == ImeStyle.INSERT
+        val from = if (inserts) state.tvSaid else ""
+        val again = state.copy(imeCounter = ime, fieldCounter = field, tvText = from, imeTrial = null, caretOff = state.caretOff || inserts)
+        val sent = send(again, target)
+        return TypeStep(
+            sent.state.copy(imeCounter = state.imeCounter, fieldCounter = state.fieldCounter, imeResentWith = ime to field, imeSentAt = now),
+            sent.messages,
+        )
     }
 
     /**
@@ -396,7 +463,8 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 steps += before.dropLast(i)
             }
             val tail = text.substring(keep)
-            if (tail.isNotEmpty()) messages += RemoteMessages.text(tail, state.imeCounter, state.fieldCounter)
+            // The caret is a position in the whole field: after the insert, the field's end.
+            if (tail.isNotEmpty()) messages += RemoteMessages.text(tail, state.imeCounter, state.fieldCounter, caret = text.length)
             steps += text
             return TypeStep(state.copy(tvText = text, caretOff = false, imeEchoes = (state.imeEchoes + steps).takeLast(ECHOES)), messages)
         }
@@ -440,5 +508,15 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
          * a text box that ignores edits altogether waits this long for its keys.
          */
         const val ACK_MS = 5_000L
+
+        /**
+         * A field opened with no input-session counter (none in the key inject, no batch edit
+         * heard yet): its first edit carries 0 and is most likely dropped, so keys come sooner.
+         */
+        const val ACK_UNKNOWN_MS = 1_500L
+
+        /** How long an edit into a field that has never answered may go unanswered. */
+        fun ackMs(state: RemoteState): Long =
+            if (state.imeAnswered || state.imeCounterOwn || state.echoImeCounter != null) ACK_MS else ACK_UNKNOWN_MS
     }
 }

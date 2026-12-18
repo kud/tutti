@@ -101,9 +101,9 @@ object RemoteMessages {
      * Sony's Google TVs) sends it today: "the text is inserted at the cursor, which is left
      * after it". tutti used to send `length - 1`, from an older reading of that library, which
      * left the caret before the last character, where the next edit of an inserting field landed.
+     * [caret] is a position in the whole field: an insert of a tail passes the field's new length.
      */
-    fun text(text: String, imeCounter: Int, fieldCounter: Int): RemoteMessage {
-        val caret = cursorFor(text)
+    fun text(text: String, imeCounter: Int, fieldCounter: Int, caret: Int = cursorFor(text)): RemoteMessage {
         return RemoteMessage(
             remote_ime_batch_edit = RemoteImeBatchEdit(
                 ime_counter = imeCounter,

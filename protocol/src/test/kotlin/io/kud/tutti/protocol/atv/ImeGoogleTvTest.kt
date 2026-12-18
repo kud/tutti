@@ -348,6 +348,11 @@ class ImeGoogleTvTest {
     fun `a first letter typed as a key before a show request lands once the show request comes`() {
         var state = session.type(RemoteState(ready = true, currentApp = "com.example.tv"), "a").state
         val tv = SlowTv(echoMs = 0)
+        // The TV's keyboard starts (its input-session counter, no field yet), then shows the field.
+        state = session.reduce(
+            state,
+            RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app_info = RemoteAppInfo(counter = 7, app_package = "com.example.tv"))),
+        ).state
         val reply = session.reduce(
             state,
             RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(RemoteTextFieldStatus(counter_field = 3, value_ = "", label = "Search"))),

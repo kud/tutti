@@ -99,7 +99,7 @@ class AtvRemote(
                         }
                         var replies: List<RemoteMessage> = emptyList()
                         mutableState.update { current ->
-                            val step = session.reduce(current, message)
+                            val step = session.reduce(current, message, now())
                             replies = step.replies
                             step.state
                         }
@@ -283,7 +283,7 @@ class AtvRemote(
         answerWatch = scope.launch {
             while (true) {
                 val sentAt = mutableState.value.imeSentAt ?: break
-                val wait = sentAt + RemoteSession.ACK_MS - now()
+                val wait = sentAt + RemoteSession.ackMs(mutableState.value) - now()
                 if (wait > 0) {
                     delay(wait)
                     continue
@@ -303,7 +303,7 @@ class AtvRemote(
     private suspend fun beforeEnter() {
         val sentAt = mutableState.value.imeSentAt
         if (sentAt != null) {
-            val wait = sentAt + RemoteSession.ACK_MS - now()
+            val wait = sentAt + RemoteSession.ackMs(mutableState.value) - now()
             if (wait > 0) withTimeoutOrNull(wait) { mutableState.first { it.imeSentAt == null } }
             settleTyping()
         }
