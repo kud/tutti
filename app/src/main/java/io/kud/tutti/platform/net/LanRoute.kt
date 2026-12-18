@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.RouteInfo
+import android.os.Build
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
@@ -220,8 +221,10 @@ object LanRoute {
     private fun reachOf(properties: LinkProperties?): LanReach {
         properties ?: return LanReach.UNKNOWN
         val subnets = properties.linkAddresses.map { IpPrefix(it.address.address, it.prefixLength) }
-        // Unreachable and throw routes reach nothing.
-        val routes = properties.routes.filter { it.type == RouteInfo.RTN_UNICAST }.map { IpPrefix(it.destination.address.address, it.destination.prefixLength) }
+        // Unreachable and throw routes reach nothing (their type is public from API 33).
+        val routes = properties.routes
+            .filter { Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || it.type == RouteInfo.RTN_UNICAST }
+            .map { IpPrefix(it.destination.address.address, it.destination.prefixLength) }
         return LanReach(subnets, routes)
     }
 
