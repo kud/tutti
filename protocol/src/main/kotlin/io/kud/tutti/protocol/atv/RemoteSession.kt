@@ -515,6 +515,9 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
          */
         const val ACK_UNKNOWN_MS = 1_500L
 
+        /** An edit unanswered this long, with another counter set at hand, goes again with that set. */
+        const val RESEND_MS = 1_500L
+
         /** How long an edit into a field that has never answered may go unanswered. */
         fun ackMs(state: RemoteState): Long =
             if (state.imeAnswered || state.imeCounterOwn || state.echoImeCounter != null) ACK_MS else ACK_UNKNOWN_MS
