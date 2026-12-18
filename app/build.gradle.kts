@@ -124,6 +124,8 @@ android {
         val renders = listOf("TUTTI_RENDERS", "TUTTI_SHOWCASE").any { !System.getenv(it).isNullOrBlank() }
         unitTests.all {
             it.maxHeapSize = "2g"
+            // A failure's message and stack in the CI log, not only its line: reports can't always be fetched.
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             if (!renders) it.exclude("**/*Renders*")
         }
     }
