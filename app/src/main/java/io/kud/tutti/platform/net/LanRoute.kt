@@ -2,63 +2,69 @@ package io.kud.tutti.platform.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
+import android.os.Build
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
+import io.kud.tutti.protocol.net.IpPrefix
 import io.kud.tutti.protocol.net.LanLink
+import io.kud.tutti.protocol.net.LanReach
+import io.kud.tutti.protocol.net.NetErrors
 import io.kud.tutti.protocol.net.NetKind
 import io.kud.tutti.protocol.net.NetView
+import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketAddress
 import javax.net.SocketFactory
 
 /**
- * The network every LAN socket rides: the Wi-Fi or Ethernet network Android offers for a
- * request on those transports, whatever the default network is ([LanLink] says why). Process-wide,
- * like [AppLog]: transports are built ad hoc all over the controller, and which network carries
- * the living room is a fact about the phone, not about one of them.
+ * The network each LAN socket rides: a Wi-Fi or Ethernet network whose subnets or routes cover the
+ * device it connects to, whatever the default network is ([LanLink] says why and how it chooses).
+ * Process-wide, like [AppLog]: transports are built ad hoc all over the controller, and which
+ * network carries the living room is a fact about the phone, not about one of them.
  *
- * The request also keeps that network up while it is not the default: an unvalidated Wi-Fi that
- * loses to cellular is otherwise free to linger and go.
+ * Every Wi-Fi and Ethernet network is listened to, not just the one Android would offer for a
+ * request: on 2026-12-18 it offered the terminal VM's Ethernet network, which has no route to the
+ * living room. A request on Wi-Fi alone also keeps Wi-Fi up while it is not the default: an
+ * unvalidated Wi-Fi that loses to cellular is otherwise free to linger and go.
  *
- * Nothing here logs a name, an address or a handle: only transports and validation.
+ * Nothing here logs a name, an address or a handle: only transports, validation and reasons.
  */
 object LanRoute {
-    /** The bound LAN network, or null: sockets are left unbound and follow the default. */
-    @Volatile var network: Network? = null
-        private set
-
     private val link = LanLink()
+    /** LAN networks on offer by handle, guarded by [link]. */
+    private val networks = HashMap<Long, Network>()
     @Volatile private var started = false
+    @Volatile private var onStep: (LanLink.Step) -> Unit = {}
 
     /**
-     * Starts watching, once per process. [onStep] runs on Android's callback thread with what the
-     * caller should do ([LanLink.Step]); its log line has already gone to the event log.
+     * Starts watching, once per process. [onStep] runs on Android's callback thread (or the thread
+     * a socket failed on) with what the caller should do ([LanLink.Step]); its log line has
+     * already gone to the event log.
      */
     fun start(context: Context, onStep: (LanLink.Step) -> Unit) {
         synchronized(this) {
             if (started) return
             started = true
         }
+        this.onStep = onStep
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
-        fun follow(step: LanLink.Step) {
-            step.log?.let {
-                Log.i(TAG, it)
-                AppLog.events.record(EventLog.Kind.CONNECTION, it)
-            }
-            if (step.drop != null || step.wake) onStep(step)
-        }
         val lanCallback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val view = viewOf(connectivity.getNetworkCapabilities(network)) ?: NetView(setOf(NetKind.WIFI), validated = false)
+                // Usually not known yet here: onLinkPropertiesChanged follows with them.
+                val reach = reachOf(runCatching { connectivity.getLinkProperties(network) }.getOrNull())
                 synchronized(link) {
-                    LanRoute.network = network
-                    follow(link.lanAvailable(network.networkHandle, view))
+                    networks[network.networkHandle] = network
+                    follow(link.lanAvailable(network.networkHandle, view, reach))
                 }
             }
 
@@ -67,29 +73,36 @@ object LanRoute {
                 synchronized(link) { follow(link.lanCapabilities(network.networkHandle, view)) }
             }
 
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                val reach = reachOf(properties)
+                synchronized(link) { follow(link.lanReach(network.networkHandle, reach)) }
+            }
+
             override fun onLost(network: Network) {
                 synchronized(link) {
                     val step = link.lanLost(network.networkHandle)
-                    if (link.bound == null) LanRoute.network = null
+                    networks.remove(network.networkHandle)
                     follow(step)
                 }
             }
         }
         // Any Wi-Fi or Ethernet network, with or without internet: a living room on a router
         // with no uplink is still a living room. Transports in one request are alternatives.
-        val request = NetworkRequest.Builder()
+        val lanRequest = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
-        val requested = runCatching { connectivity.requestNetwork(request, lanCallback) }
-        if (requested.isFailure) {
-            // Without CHANGE_NETWORK_STATE a request is refused; listening still binds, it only
-            // cannot keep the network up.
-            Log.w(TAG, "lan request refused, listening instead", requested.exceptionOrNull())
-            runCatching { connectivity.registerNetworkCallback(request, lanCallback) }
-                .onFailure { Log.w(TAG, "lan listen refused: sockets stay unbound", it) }
-        }
+        runCatching { connectivity.registerNetworkCallback(lanRequest, lanCallback) }
+            .onFailure { Log.w(TAG, "lan listen refused: sockets stay unbound", it) }
+        // Keeps Wi-Fi up while it is not the default. Without CHANGE_NETWORK_STATE it is refused;
+        // listening still binds, it only cannot keep the network up.
+        val keepWifi = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .build()
+        runCatching { connectivity.requestNetwork(keepWifi, object : ConnectivityManager.NetworkCallback() {}) }
+            .onFailure { Log.w(TAG, "wifi request refused, listening only", it) }
         runCatching {
             connectivity.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 @Volatile private var current: Network? = null
@@ -114,27 +127,62 @@ object LanRoute {
         }
     }
 
-    /** Binds an unconnected socket to the LAN network; left unbound when there is none or it just went. */
-    fun bind(socket: Socket) {
-        val target = network ?: return
-        runCatching { target.bindSocket(socket) }.onFailure { failed(it) }
+    private fun follow(step: LanLink.Step) {
+        record(step.log)
+        if (step.drop != null || step.wake) onStep(step)
     }
 
-    /** As [bind], for the Wake-on-LAN datagram. */
-    fun bind(socket: DatagramSocket) {
-        val target = network ?: return
-        runCatching { target.bindSocket(socket) }.onFailure { failed(it) }
-    }
-
-    private fun failed(e: Throwable) {
-        val line = "network: binding to the lan failed (${e.javaClass.simpleName}), socket left unbound"
-        Log.w(TAG, line)
+    private fun record(line: String?) {
+        line ?: return
+        Log.i(TAG, line)
         AppLog.events.record(EventLog.Kind.CONNECTION, line)
     }
 
-    /** For OkHttp: every socket it opens to the TV or the bar rides the LAN network, read at creation. */
-    val socketFactory: SocketFactory = object : SocketFactory() {
-        override fun createSocket(): Socket = Socket().also { LanRoute.bind(it) }
+    /** The LAN network sockets to [host] ride now, choosing it if needed; null: unbound, on the default. */
+    fun networkFor(host: String): Network? = synchronized(link) {
+        val route = link.route(host)
+        record(route.log)
+        route.handle?.let { networks[it] }
+    }
+
+    /**
+     * Binds an unconnected socket to the LAN network covering [host]; left unbound when none does
+     * or it just went. Returns true when bound, so a connect failing with ENETUNREACH can retry unbound.
+     */
+    fun bind(socket: Socket, host: String): Boolean {
+        val target = networkFor(host) ?: return false
+        return runCatching { target.bindSocket(socket) }.onFailure { failed(it) }.isSuccess
+    }
+
+    /** As [bind], for the Wake-on-LAN datagram. */
+    fun bind(socket: DatagramSocket, host: String): Boolean {
+        val target = networkFor(host) ?: return false
+        return runCatching { target.bindSocket(socket) }.onFailure { failed(it) }.isSuccess
+    }
+
+    /**
+     * A socket to [host] bound by [bind] failed with ENETUNREACH: its network cannot reach the
+     * device, so it is passed over for it ([LanLink.unreachable]) and the next socket goes unbound
+     * or on another covering network.
+     */
+    fun unreachable(host: String) {
+        synchronized(link) {
+            val handle = link.routeOf(host) ?: return
+            follow(link.unreachable(host, handle))
+        }
+    }
+
+    private fun failed(e: Throwable) {
+        record("network: binding to the lan failed (${e.javaClass.simpleName}), socket left unbound")
+    }
+
+    /**
+     * For OkHttp talking to [host]: every socket it opens rides the LAN network covering [host],
+     * read at creation. A bound socket refused with ENETUNREACH marks that network unreachable for
+     * the host, so the next attempt (OkHttp itself never retries here) goes unbound.
+     */
+    fun socketFactory(host: String): SocketFactory = object : SocketFactory() {
+        override fun createSocket(): Socket = LanSocket(host).also { it.bound = bind(it, host) }
 
         override fun createSocket(host: String, port: Int): Socket =
             createSocket().apply { connect(InetSocketAddress(host, port)) }
@@ -153,6 +201,31 @@ object LanRoute {
                 bind(InetSocketAddress(localAddress, localPort))
                 connect(InetSocketAddress(address, port))
             }
+    }
+
+    /** A socket that reports ENETUNREACH on its bound network ([unreachable]) before rethrowing it. */
+    private class LanSocket(private val host: String) : Socket() {
+        @Volatile var bound = false
+
+        override fun connect(endpoint: SocketAddress?, timeout: Int) {
+            try {
+                super.connect(endpoint, timeout)
+            } catch (e: IOException) {
+                if (bound && NetErrors.isNetworkUnreachable(e)) LanRoute.unreachable(host)
+                throw e
+            }
+        }
+    }
+
+    /** Subnets from the link addresses and destinations of the routes, the default route left out by [IpPrefix]. */
+    private fun reachOf(properties: LinkProperties?): LanReach {
+        properties ?: return LanReach.UNKNOWN
+        val subnets = properties.linkAddresses.map { IpPrefix(it.address.address, it.prefixLength) }
+        // Unreachable and throw routes reach nothing (their type is public from API 33).
+        val routes = properties.routes
+            .filter { Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || it.type == RouteInfo.RTN_UNICAST }
+            .map { IpPrefix(it.destination.address.address, it.destination.prefixLength) }
+        return LanReach(subnets, routes)
     }
 
     private fun viewOf(caps: NetworkCapabilities?): NetView? {

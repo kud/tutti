@@ -1,0 +1,1 @@
+New in 0.3.4: tutti reaches the TV and the soundbar again on phones with a second, local-only network, such as the Linux terminal on Pixel. It now picks the network that actually leads to your living room, and falls back to the normal one rather than failing to connect.

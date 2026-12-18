@@ -67,7 +67,7 @@ class OkHttpBraviaTransport internal constructor(
     private val socketFactory: SocketFactory = SocketFactory.getDefault(),
 ) : BraviaTransport {
     constructor(host: String, initialPin: ServerIdentityPin?, savePin: suspend (PublicKeyPin) -> Unit, requireAccess: () -> Unit) :
-        this(host, initialPin, savePin, HTTPS_PORT, HTTP_PORT, ::requireLan, READ_TIMEOUT_MS, requireAccess, LanRoute.socketFactory)
+        this(host, initialPin, savePin, HTTPS_PORT, HTTP_PORT, ::requireLan, READ_TIMEOUT_MS, requireAccess, LanRoute.socketFactory(host))
 
     @Volatile private var observedKeyPin: PublicKeyPin? = null
     @Volatile private var useHttp = false
