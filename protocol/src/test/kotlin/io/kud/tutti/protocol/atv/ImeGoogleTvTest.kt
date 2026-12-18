@@ -26,10 +26,24 @@ import kotlin.test.assertTrue
 class ImeGoogleTvTest {
     private val session = RemoteSession()
 
-    private class SlowTv(var echoMs: Long, val inserts: Boolean = false, var text: String = "") {
+    /**
+     * [checksField]: the field counter must be the field's latest, which moves with each edit
+     * taken (sofa-remote's model; androidtvremote2 keeps the show request's). [honoursCaret]: an
+     * inserting field inserts at its caret and leaves the caret where the edit says.
+     */
+    private class SlowTv(
+        var echoMs: Long,
+        val inserts: Boolean = false,
+        var text: String = "",
+        val checksField: Boolean = false,
+        val honoursCaret: Boolean = false,
+    ) {
         val imeCounter = 7
         val fieldCounter = 3
+        var field = fieldCounter
+        var caret = text.length
         var silent = false
+        val taken = mutableListOf<String>()
         val keys = mutableListOf<Int>()
         val refused = mutableListOf<String>()
         private val pending = mutableListOf<Pair<Long, RemoteMessage>>()
@@ -38,19 +52,33 @@ class ImeGoogleTvTest {
             message.remote_key_inject?.let { key ->
                 val code = key.key_code.value
                 keys += code
-                if (code == V2Key.DEL && text.isNotEmpty()) {
-                    text = text.dropLast(1)
+                if (code == V2Key.MOVE_END) caret = text.length
+                if (code == V2Key.DEL && caret > 0) {
+                    text = text.removeRange(caret - 1, caret)
+                    caret--
                     later(now)
                 }
                 return
             }
             val edit = message.remote_ime_batch_edit ?: return
-            val value = edit.edit_info.last().text_field_status!!.value_
-            if (edit.ime_counter != imeCounter) {
+            val status = edit.edit_info.last().text_field_status!!
+            val value = status.value_
+            if (edit.ime_counter != imeCounter || (checksField && edit.field_counter != field)) {
                 refused += value
                 return
             }
-            text = if (inserts) text + value else value
+            taken += value
+            if (!inserts) {
+                text = value
+                caret = text.length
+            } else if (honoursCaret) {
+                text = text.substring(0, caret) + value + text.substring(caret)
+                caret = status.end.coerceIn(0, text.length)
+            } else {
+                text += value
+                caret = text.length
+            }
+            field++
             later(now)
         }
 
@@ -67,7 +95,7 @@ class ImeGoogleTvTest {
         fun report() = RemoteMessage(
             remote_ime_batch_edit = RemoteImeBatchEdit(
                 ime_counter = imeCounter,
-                field_counter = fieldCounter + 1,
+                field_counter = field,
                 edit_info = listOf(RemoteEditInfo(insert = 1, text_field_status = RemoteImeObject(text.length, text.length, text))),
             ),
         )
@@ -106,7 +134,7 @@ class ImeGoogleTvTest {
             while (now < end) {
                 now = minOf(end, now + 50)
                 tv.due(now).forEach { echo ->
-                    val step = session.reduce(state, echo)
+                    val step = session.reduce(state, echo, now)
                     state = step.state
                     step.replies.forEach { tv.receive(it, now) }
                 }
@@ -314,5 +342,91 @@ class ImeGoogleTvTest {
         assertEquals(emptyList(), reply.replies, "the field holds it: no double")
         state = reply.state
         assertEquals("ab", session.type(state, "ab").messages.single().remote_ime_batch_edit!!.edit_info.single().text_field_status!!.value_)
+    }
+
+    @Test
+    fun `a first letter typed as a key before a show request lands once the show request comes`() {
+        var state = session.type(RemoteState(ready = true, currentApp = "com.example.tv"), "a").state
+        val tv = SlowTv(echoMs = 0)
+        val reply = session.reduce(
+            state,
+            RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(RemoteTextFieldStatus(counter_field = 3, value_ = "", label = "Search"))),
+        )
+        state = reply.state
+        assertEquals("a", state.ime?.text, "the phone field keeps its letter")
+        reply.replies.forEach { tv.receive(it, 0) }
+        assertEquals("a", tv.text)
+        // The other order: the field opens first, and the first letter is an edit.
+        val opened = session.reduce(
+            RemoteState(ready = true, currentApp = "com.example.tv"),
+            RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(RemoteTextFieldStatus(counter_field = 3, value_ = "", label = "Search"))),
+        ).state
+        assertTrue(session.type(opened, "a").messages.single().remote_ime_batch_edit != null)
+    }
+
+    @Test
+    fun `a field opened with no input-session counter gets keys soon, not after five seconds`() {
+        var state = RemoteState(ready = true, currentApp = "com.example.tv")
+        state = session.reduce(state, inject(field = 3, counter = 0)).state
+        val tv = SlowTv(echoMs = 100)
+        var step = session.type(state, "a", now = 0)
+        state = step.state
+        step.messages.forEach { tv.receive(it, 0) }
+        assertEquals(listOf("a"), tv.refused, "an edit with no counter is dropped")
+        step = session.settle(state, now = 2_000)
+        step.messages.forEach { tv.receive(it, 2_000) }
+        assertTrue(TextKeys.stroke('a')!!.keyCode in tv.keys, "the letter goes as a key within two seconds")
+    }
+
+    @Test
+    fun `a tv that wants the latest field counter gets the text again once, then every keystroke`() {
+        val link = Link(session, SlowTv(echoMs = 100, checksField = true))
+        link.type("p")
+        link.tick(300)
+        assertEquals("p", link.tv.text)
+        link.typeEach("photo")
+        assertEquals("p", link.tv.text, "edits with the show request's counter are refused")
+        link.tick(RemoteSession.ACK_MS + 500)
+        assertEquals("photo", link.tv.text, "sent again once with the echo's counters")
+        listOf("photos", "photos!").forEach { link.type(it) }
+        link.tick(300)
+        assertEquals("photos!", link.tv.text, "from then on each keystroke lands")
+        assertEquals(emptyList(), link.tv.keys, "never a wipe, never keys")
+    }
+
+    @Test
+    fun `a tv that keeps the show request's field counter is not moved off it by a slow echo`() {
+        val link = Link(session, SlowTv(echoMs = 100))
+        link.type("p")
+        link.tick(300)
+        link.typeEach("photo")
+        link.tick(300)
+        listOf("photos").forEach { link.type(it) }
+        link.tick(300)
+        assertEquals("photos", link.tv.text)
+        assertEquals(emptyList(), link.tv.refused)
+    }
+
+    @Test
+    fun `on an inserting tv that honours the caret, two edits into a non-empty field stay in order`() {
+        val tv = SlowTv(echoMs = 50, inserts = true, text = "dune", honoursCaret = true)
+        val link = Link(session, tv)
+        link.state = link.state.copy(imeStyle = ImeStyle.INSERT)
+        link.type("dune 2")
+        link.tick(200)
+        link.type("dune 2 3")
+        link.tick(200)
+        assertEquals("dune 2 3", tv.text)
+        val carets = tv.taken.size
+        assertEquals(2, carets)
+    }
+
+    @Test
+    fun `the first echo's delay is kept for the diagnostic`() {
+        val link = Link(session, SlowTv(echoMs = 1_200))
+        link.type("a")
+        link.tick(1_500)
+        val delay = link.state.imeFirstEchoMs
+        assertTrue(delay != null && delay in 1_200L..1_300L, "first echo after $delay ms")
     }
 }

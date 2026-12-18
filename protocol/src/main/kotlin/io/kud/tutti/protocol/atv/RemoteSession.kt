@@ -104,6 +104,8 @@ data class RemoteState(
     /** Key path: what the key presses put in the focused box, and the phone text they came from. */
     val keyed: String = "",
     val keyedAsked: String = "",
+    /** How long the TV took to answer a field's first edit, last seen (ms): for the diagnostic. */
+    val imeFirstEchoMs: Long? = null,
 )
 
 /** The phone field's text changed: what to send so the TV ends up holding the same. */
@@ -121,7 +123,8 @@ data class RemoteStep(val state: RemoteState, val replies: List<RemoteMessage> =
  * folds everything else into [RemoteState]. Pure; [AtvRemote] owns the socket.
  */
 class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo()) {
-    fun reduce(state: RemoteState, message: RemoteMessage): RemoteStep {
+    /** [now], the caller's monotonic clock in ms, times the TV's first answer to an edit. */
+    fun reduce(state: RemoteState, message: RemoteMessage, now: Long? = null): RemoteStep {
         message.remote_configure?.let {
             return RemoteStep(state.copy(ready = true, error = null, tvFeatures = it.code1), listOf(RemoteMessages.configure(deviceInfo)))
         }
