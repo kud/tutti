@@ -1,14 +1,19 @@
 package io.kud.tutti.platform.net
 
 import android.content.Context
+import android.app.ActivityManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.PowerManager
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
+import io.kud.tutti.protocol.net.LanFacts
 import io.kud.tutti.protocol.net.LanLink
+import io.kud.tutti.protocol.net.LinkShape
 import io.kud.tutti.protocol.net.NetKind
 import io.kud.tutti.protocol.net.NetView
 import java.net.DatagramSocket
@@ -67,6 +72,20 @@ object LanRoute {
                 synchronized(link) { follow(link.lanCapabilities(network.networkHandle, view)) }
             }
 
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                // Compared and counted by LanLink; the values themselves never reach a log line.
+                val shape = LinkShape(
+                    properties.interfaceName,
+                    properties.linkAddresses.mapTo(HashSet()) { it.toString() },
+                    properties.routes.mapTo(HashSet()) { it.toString() },
+                )
+                synchronized(link) { follow(link.lanLinkProperties(network.networkHandle, shape)) }
+            }
+
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                synchronized(link) { follow(link.lanBlocked(network.networkHandle, blocked)) }
+            }
+
             override fun onLost(network: Network) {
                 synchronized(link) {
                     val step = link.lanLost(network.networkHandle)
@@ -112,6 +131,26 @@ object LanRoute {
                 }
             })
         }
+    }
+
+    /**
+     * What the phone says about itself now, for the line a failed connect carries
+     * ([LanFacts]): cheap system reads, each caught on its own so one refusal costs one "?".
+     */
+    fun facts(context: Context): LanFacts {
+        val bound = network
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val activity = context.getSystemService(ActivityManager::class.java)
+        return LanFacts(
+            activeIsBound = bound?.let { b -> runCatching { connectivity?.activeNetwork == b }.getOrNull() },
+            boundHasWifi = bound?.let { b ->
+                runCatching { connectivity?.getNetworkCapabilities(b)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }.getOrNull()
+            },
+            deviceIdle = runCatching { power?.isDeviceIdleMode }.getOrNull(),
+            powerSave = runCatching { power?.isPowerSaveMode }.getOrNull(),
+            backgroundRestricted = runCatching { activity?.isBackgroundRestricted }.getOrNull(),
+        )
     }
 
     /** Binds an unconnected socket to the LAN network; left unbound when there is none or it just went. */
