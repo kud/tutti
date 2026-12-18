@@ -4,6 +4,7 @@ import io.kud.tutti.protocol.net.CertificatePin
 import io.kud.tutti.protocol.net.ClientIdentity
 import io.kud.tutti.protocol.net.Connection
 import io.kud.tutti.protocol.net.LanAddress
+import io.kud.tutti.protocol.net.NetErrors
 import io.kud.tutti.protocol.net.TcpConnector
 import io.kud.tutti.protocol.net.TlsConnection
 import io.kud.tutti.protocol.net.TlsConnector
@@ -29,6 +30,40 @@ internal fun requireLan(host: String) {
 }
 
 /**
+ * A TCP socket connected to [host], first bound by [bind] to the LAN network covering it (LanRoute;
+ * true when bound). A bound connect refused with ENETUNREACH means that network cannot reach the
+ * device (2026-12-18: the terminal VM's Ethernet): [unreachable] passes it over for [host], and the
+ * connect is tried once more unbound, on the default network.
+ */
+internal fun connectLan(
+    host: String,
+    port: Int,
+    timeoutMs: Int,
+    bind: (Socket, String) -> Boolean,
+    unreachable: (String) -> Unit,
+): Socket {
+    val first = Socket()
+    var bound = false
+    try {
+        bound = bind(first, host)
+        first.connect(InetSocketAddress(host, port), timeoutMs)
+        return first
+    } catch (e: Exception) {
+        runCatching { first.close() }
+        if (!bound || !NetErrors.isNetworkUnreachable(e)) throw e
+        unreachable(host)
+    }
+    val retry = Socket()
+    try {
+        retry.connect(InetSocketAddress(host, port), timeoutMs)
+        return retry
+    } catch (e: Exception) {
+        runCatching { retry.close() }
+        throw e
+    }
+}
+
+/**
  * Soundbar port 33336. The controller polls every ~20 s, so a long silence means a dead link.
  * The internal constructor is the test seam: the device simulator listens on loopback, which
  * [requireLan] rightly refuses, and a test cannot wait out the real read timeout.
@@ -38,19 +73,18 @@ class AndroidTcpConnector internal constructor(
     private val checkHost: (String) -> Unit,
     private val readTimeoutMs: Int,
     private val requireAccess: () -> Unit = {},
-    private val bind: (Socket) -> Unit = {},
+    private val bind: (Socket, String) -> Boolean = { _, _ -> false },
+    private val unreachable: (String) -> Unit = {},
 ) : TcpConnector {
     @Inject constructor(localNetwork: LocalNetworkPermission) :
-        this(::requireLan, BAR_READ_TIMEOUT_MS, localNetwork::require, { LanRoute.bind(it) })
+        this(::requireLan, BAR_READ_TIMEOUT_MS, localNetwork::require, LanRoute::bind, LanRoute::unreachable)
 
     override suspend fun connect(host: String, port: Int): Connection = closingIfCancelled { opened -> withContext(Dispatchers.IO) {
         requireAccess()
         checkHost(host)
-        val socket = Socket()
+        // On the LAN network covering the bar, never the default: a default flipped to cellular cannot reach it (LanRoute).
+        val socket = connectLan(host, port, CONNECT_TIMEOUT_MS, bind, unreachable)
         try {
-            // On the LAN network, never the default: a default flipped to cellular cannot reach the bar (LanRoute).
-            bind(socket)
-            socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
             socket.tcpNoDelay = true
             socket.keepAlive = true
             socket.soTimeout = readTimeoutMs
@@ -77,10 +111,11 @@ class AndroidTlsConnector internal constructor(
     private val checkHost: (String) -> Unit,
     private val readTimeoutMs: Int,
     private val requireAccess: () -> Unit = {},
-    private val bind: (Socket) -> Unit = {},
+    private val bind: (Socket, String) -> Boolean = { _, _ -> false },
+    private val unreachable: (String) -> Unit = {},
 ) : TlsConnector {
     @Inject constructor(localNetwork: LocalNetworkPermission) :
-        this(::requireLan, TV_READ_TIMEOUT_MS, localNetwork::require, { LanRoute.bind(it) })
+        this(::requireLan, TV_READ_TIMEOUT_MS, localNetwork::require, LanRoute::bind, LanRoute::unreachable)
 
     override suspend fun connect(
         host: String,
@@ -100,10 +135,8 @@ class AndroidTlsConnector internal constructor(
                 init(arrayOf(IdentityKeyManager(identity)), arrayOf(PinningTrustManager(expectedPin)), SecureRandom())
             }
         }
-        val raw = Socket()
+        val raw = connectLan(host, port, CONNECT_TIMEOUT_MS, bind, unreachable)
         try {
-            bind(raw)
-            raw.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
             raw.tcpNoDelay = true
             raw.soTimeout = readTimeoutMs
             val ssl = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket
