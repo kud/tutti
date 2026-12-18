@@ -260,8 +260,9 @@ class ImeEchoTest {
     fun `typed before the tv reported any field, the first characters land and the echo opens the field`() {
         val tv = FakeTv(imeCounter = 12, fieldCounter = 4)
         // Only the key inject that starts the TV's keyboard: no show request, no batch edit yet.
+        // That is a focused field already (2026-12-18): the view opens on it.
         var state = session.reduce(RemoteState(ready = true, currentApp = "com.example.tv"), tv.focus().first()).state
-        assertEquals(null, state.ime)
+        assertEquals("", state.ime?.text)
         var step = session.type(state, "p")
         state = step.state
         val early = tv.receive(step.messages.single())!!

@@ -241,4 +241,78 @@ class ImeGoogleTvTest {
         assertEquals("bravia 8", link.tv.text)
         assertEquals("bravia 8", link.state.ime?.text)
     }
+
+    private fun inject(field: Int, text: String = "", label: String = "", counter: Int = 7) = RemoteMessage(
+        remote_ime_key_inject = RemoteImeKeyInject(
+            app_info = RemoteAppInfo(counter = counter, app_package = "com.example.tv"),
+            text_field_status = RemoteTextFieldStatus(counter_field = field, value_ = text, label = label),
+        ),
+    )
+
+    @Test
+    fun `a field the tv announces only by starting its keyboard opens the view by itself`() {
+        var state = RemoteState(ready = true, currentApp = "com.example.tv")
+        state = session.reduce(state, inject(field = 3, label = "Search YouTube")).state
+        assertEquals("", state.ime?.text, "the field is open")
+        assertEquals("Search YouTube", state.ime?.label)
+        assertEquals(1, state.imeShows)
+        // A show request for the same field, if one follows, is not a second field.
+        state = session.reduce(
+            state,
+            RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(RemoteTextFieldStatus(counter_field = 3, value_ = "", label = "Search"))),
+        ).state
+        assertEquals(1, state.imeShows)
+        assertEquals("Search", state.ime?.label)
+        // The first letter goes as an edit, at once, with the field's counters.
+        val edit = session.type(state, "b").messages.single().remote_ime_batch_edit!!
+        assertEquals(7, edit.ime_counter)
+        assertEquals(3, edit.field_counter)
+    }
+
+    @Test
+    fun `a new field in the same app opens the view again`() {
+        var state = RemoteState(ready = true, currentApp = "com.example.tv")
+        state = session.reduce(state, inject(field = 3)).state
+        state = session.type(state, "dune").state
+        state = session.reduce(state, inject(field = 4, counter = 8)).state
+        assertEquals(2, state.imeShows)
+        assertEquals("", state.ime?.text)
+        assertEquals(8, session.type(state, "a").messages.single().remote_ime_batch_edit!!.ime_counter)
+    }
+
+    @Test
+    fun `a first letter that only woke the tv's keyboard lands once the session starts, and nothing after it is lost or doubled`() {
+        // Erwann, 2026-12-18: the first letter raised the TV's keyboard instead of landing, then
+        // nothing worked. Opened from the Keyboard key, no session yet: "a" goes as a key press.
+        var state = RemoteState(ready = true, currentApp = "com.example.tv")
+        var step = session.type(state, "a")
+        state = step.state
+        assertEquals(TextKeys.stroke('a')!!.keyCode, step.messages.single().remote_key_inject!!.key_code.value)
+        // The key woke the TV's keyboard on an empty field: its session starts.
+        val tv = SlowTv(echoMs = 0)
+        val reply = session.reduce(state, inject(field = tv.fieldCounter))
+        state = reply.state
+        reply.replies.forEach { tv.receive(it, 0) }
+        assertEquals("a", tv.text, "the first letter, sent again as an edit")
+        for (text in listOf("ab", "abc")) {
+            step = session.type(state, text)
+            state = step.state
+            assertEquals(1, step.messages.size)
+            assertTrue(step.messages.single().remote_ime_batch_edit != null, "an edit, never a key")
+            step.messages.forEach { tv.receive(it, 0) }
+        }
+        tv.due(0).forEach { state = session.reduce(state, it).state }
+        assertEquals("abc", tv.text)
+        assertEquals("abc", state.ime?.text)
+        assertEquals(emptyList(), tv.refused)
+    }
+
+    @Test
+    fun `a first letter the key did type is not sent again`() {
+        var state = session.type(RemoteState(ready = true, currentApp = "com.example.tv"), "a").state
+        val reply = session.reduce(state, inject(field = 3, text = "a"))
+        assertEquals(emptyList(), reply.replies, "the field holds it: no double")
+        state = reply.state
+        assertEquals("ab", session.type(state, "ab").messages.single().remote_ime_batch_edit!!.edit_info.single().text_field_status!!.value_)
+    }
 }

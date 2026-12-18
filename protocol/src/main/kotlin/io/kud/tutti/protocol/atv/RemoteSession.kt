@@ -17,7 +17,7 @@ fun RemoteState.disconnected(): RemoteState =
 
 /** Everything tied to one focused field, forgotten when it goes. [ImeStyle] stays: it is the TV's. */
 internal fun RemoteState.fieldGone(): RemoteState = copy(
-    imeSession = false, imeAnswered = false, imeDeaf = false, imeTrial = null, imeSentAt = null,
+    imeSession = false, imeFromInject = false, imeAnswered = false, imeDeaf = false, imeTrial = null, imeSentAt = null,
     tvText = "", tvSaid = "", caretOff = false, keyed = "", keyedAsked = "",
 )
 
@@ -71,6 +71,8 @@ data class RemoteState(
      * is what tells a new field from the same one being typed in.
      */
     val imeShows: Int = 0,
+    /** The open field came from a key inject; its show request, if one follows, is not a new field. */
+    val imeFromInject: Boolean = false,
     /** The last field the TV opened, for the int5 probe; outlives the field. */
     val imeProbe: ImeProbe? = null,
     val error: String? = null,
@@ -144,22 +146,45 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             val imeCounter = injectIme.takeIf { it != 0 } ?: state.imeCounter
             val fieldCounter = injectField.takeIf { it != 0 } ?: state.fieldCounter
             val base = if (moved) state.fieldGone() else state
-            return RemoteStep(
-                base.copy(
-                    currentApp = app ?: state.currentApp,
-                    ime = ime,
-                    imeEchoes = if (moved) emptyList() else state.imeEchoes,
-                    imeCounter = imeCounter,
-                    fieldCounter = fieldCounter,
-                    // As androidtvremote2: every key inject says afresh whether the field gave counters.
-                    imeCounterOwn = injectIme != 0,
-                    fieldCounterOwn = injectField != 0,
-                    // A field in the inject is the TV's keyboard starting: edits have somewhere to go.
-                    imeSession = base.imeSession || inject.text_field_status != null,
-                    tvText = if (!base.imeSession && inject.text_field_status != null) inject.text_field_status.value_ else base.tvText,
-                    tvSaid = if (!base.imeSession && inject.text_field_status != null) inject.text_field_status.value_ else base.tvSaid,
-                ),
+            val counted = base.copy(
+                currentApp = app ?: state.currentApp,
+                ime = ime,
+                imeEchoes = if (moved) emptyList() else state.imeEchoes,
+                imeCounter = imeCounter,
+                fieldCounter = fieldCounter,
+                // As androidtvremote2: every key inject says afresh whether the field gave counters.
+                imeCounterOwn = injectIme != 0,
+                fieldCounterOwn = injectField != 0,
             )
+            val status = inject.text_field_status ?: return RemoteStep(counted)
+            // A field in the inject is the TV's keyboard starting on it: the field is focused
+            // even if no show request follows, so it opens the keyboard view like one. A TV that
+            // only sent this left the view shut and the first letter went out as a key press
+            // (Erwann, 2026-12-18: « Tutti ne comprend pas que je suis sur une zone clavier »).
+            // Another field counter is another field, unless the inject carries our own text (a
+            // TV that re-announces the field after each edit): that is the same one being typed in.
+            val known = counted.ime != null &&
+                (injectField == 0 || injectField == state.fieldCounter || isOurs(state, status.value_))
+            if (known) {
+                return RemoteStep(
+                    counted.copy(
+                        imeSession = true,
+                        tvText = if (!base.imeSession) status.value_ else base.tvText,
+                        tvSaid = if (!base.imeSession) status.value_ else base.tvSaid,
+                    ),
+                )
+            }
+            val opened = counted.fieldGone().copy(
+                ime = ImeField(status.value_, status.label, status.start, status.end),
+                imeShows = state.imeShows + 1,
+                imeFromInject = true,
+                imeEchoes = emptyList(),
+                imeSession = true,
+                tvText = status.value_,
+                tvSaid = status.value_,
+                caretOff = status.end in 0 until status.value_.length,
+            )
+            return adopt(state, opened)
         }
         message.remote_ime_show_request?.let { show ->
             val field = show.remote_text_field_status
@@ -170,7 +195,22 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             if (state.ime != null && isOurs(state, field.value_)) {
                 return heard(state.copy(fieldCounter = field.counter_field, fieldCounterOwn = true), field.value_, field.start, field.end)
             }
-            return RemoteStep(
+            // The show request that follows a key inject's field is the same field: no new
+            // field, no hand-over that would reset what is being typed.
+            val ime = state.ime
+            if (ime != null && state.imeFromInject && field.counter_field == state.fieldCounter && field.value_ == state.tvSaid) {
+                return RemoteStep(
+                    state.copy(
+                        ime = ime.copy(label = field.label.ifEmpty { ime.label }),
+                        imeProbe = ImeProbe(field.int5, field.label),
+                        imeFromInject = false,
+                        fieldCounterOwn = true,
+                        caretOff = field.end in 0 until field.value_.length,
+                    ),
+                )
+            }
+            return adopt(
+                state,
                 state.fieldGone().copy(
                     ime = ImeField(field.value_, field.label, field.start, field.end),
                     fieldCounter = field.counter_field,
@@ -202,6 +242,20 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         }
         message.remote_error?.let { return RemoteStep(state.copy(error = "remote error")) }
         return RemoteStep(state)
+    }
+
+    /**
+     * An input session just started on [opened]. Text typed as key presses before it (the view
+     * opened from the Keyboard key, no session yet) may have gone only to wake the TV's
+     * keyboard: what the phone shows goes again as one edit, unless the field already holds it.
+     */
+    private fun adopt(before: RemoteState, opened: RemoteState): RemoteStep {
+        val pending = before.keyedAsked
+        val holds = opened.tvText
+        if (before.imeSession || pending.isEmpty() || pending == holds) return RemoteStep(opened)
+        val mirrored = opened.copy(ime = opened.ime?.copy(text = pending, selectionStart = pending.length, selectionEnd = pending.length))
+        val sent = send(mirrored, pending)
+        return RemoteStep(sent.state, sent.messages)
     }
 
     private fun isOurs(state: RemoteState, text: String): Boolean {
