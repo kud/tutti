@@ -146,10 +146,10 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
     /** [now], the caller's monotonic clock in ms, times the TV's first answer to an edit. */
     fun reduce(state: RemoteState, message: RemoteMessage, now: Long? = null): RemoteStep {
         message.remote_configure?.let {
-            return RemoteStep(state.copy(ready = true, error = null, tvFeatures = it.code1), listOf(RemoteMessages.configure(deviceInfo)))
+            return RemoteStep(state.copy(ready = true, error = null, tvFeatures = it.code1), listOf(RemoteMessages.configure(deviceInfo, RemoteMessages.features(it.code1))))
         }
         message.remote_set_active?.let {
-            return RemoteStep(state, listOf(RemoteMessages.setActive()))
+            return RemoteStep(state, listOf(RemoteMessages.setActive(RemoteMessages.features(state.tvFeatures))))
         }
         message.remote_ping_request?.let { ping ->
             return RemoteStep(state, listOf(RemoteMessages.pingResponse(ping.val1)))

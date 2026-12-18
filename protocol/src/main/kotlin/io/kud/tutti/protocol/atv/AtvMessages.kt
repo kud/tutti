@@ -67,12 +67,22 @@ object PairingMessages {
 }
 
 object RemoteMessages {
-    /** Magic feature mask echoed by every known client (androidtv-remote, Google's app). */
-    const val FEATURES = 622
+    /**
+     * tutti's features, as androidtvremote2 declares them: PING 1, KEY 2, IME 4, VOICE 8,
+     * POWER 32, VOLUME 64, APP_LINK 512. Until 2026-12-18 tutti sent 622 (no PING).
+     */
+    const val FEATURES = 623
 
-    fun configure(info: ClientDeviceInfo) = RemoteMessage(
+    /**
+     * What tutti declares to a TV offering [tv] (its configure's `code1`): ours ANDed with the
+     * TV's, as androidtvremote2 does. A TV that reports nothing (0 or no configure yet) gets ours
+     * whole, so an empty configure can't switch everything off.
+     */
+    fun features(tv: Int?): Int = if (tv == null || tv == 0) FEATURES else FEATURES and tv
+
+    fun configure(info: ClientDeviceInfo, features: Int = FEATURES) = RemoteMessage(
         remote_configure = RemoteConfigure(
-            code1 = FEATURES,
+            code1 = features,
             device_info = RemoteDeviceInfo(
                 model = info.model,
                 vendor = info.vendor,
@@ -84,7 +94,7 @@ object RemoteMessages {
         ),
     )
 
-    fun setActive() = RemoteMessage(remote_set_active = RemoteSetActive(active = FEATURES))
+    fun setActive(features: Int = FEATURES) = RemoteMessage(remote_set_active = RemoteSetActive(active = features))
 
     fun pingResponse(value: Int) = RemoteMessage(remote_ping_response = RemotePingResponse(val1 = value))
 

@@ -25,14 +25,30 @@ class RemoteSessionTest {
     private val session = RemoteSession(ClientDeviceInfo(model = "Pixel", vendor = "Google"))
 
     @Test
-    fun `answers the configure handshake and becomes ready`() {
-        val step = session.reduce(RemoteState(), RemoteMessage(remote_configure = RemoteConfigure(code1 = 1)))
+    fun `answers the configure handshake with our features the tv also offers, as androidtvremote2 does`() {
+        // A BRAVIA's usual offer (622: no PING): tutti declares the same, IME included.
+        var step = session.reduce(RemoteState(), RemoteMessage(remote_configure = RemoteConfigure(code1 = 622)))
         assertTrue(step.state.ready)
         assertEquals(622, step.replies.single().remote_configure?.code1)
         assertEquals("Pixel", step.replies.single().remote_configure?.device_info?.model)
-
-        val active = session.reduce(step.state, RemoteMessage(remote_set_active = RemoteSetActive()))
+        var active = session.reduce(step.state, RemoteMessage(remote_set_active = RemoteSetActive()))
         assertEquals(622, active.replies.single().remote_set_active?.active)
+
+        // A TV offering everything gets tutti's whole mask, PING included.
+        step = session.reduce(RemoteState(), RemoteMessage(remote_configure = RemoteConfigure(code1 = 1023)))
+        assertEquals(623, step.replies.single().remote_configure?.code1)
+        active = session.reduce(step.state, RemoteMessage(remote_set_active = RemoteSetActive()))
+        assertEquals(623, active.replies.single().remote_set_active?.active)
+
+        // A TV offering only keys and the IME: no more than that.
+        step = session.reduce(RemoteState(), RemoteMessage(remote_configure = RemoteConfigure(code1 = 2 or 4)))
+        assertEquals(6, step.replies.single().remote_configure?.code1)
+
+        // An empty configure, or set_active before any: tutti's whole mask, never nothing.
+        step = session.reduce(RemoteState(), RemoteMessage(remote_configure = RemoteConfigure(code1 = 0)))
+        assertEquals(623, step.replies.single().remote_configure?.code1)
+        active = session.reduce(RemoteState(), RemoteMessage(remote_set_active = RemoteSetActive()))
+        assertEquals(623, active.replies.single().remote_set_active?.active)
     }
 
     @Test
