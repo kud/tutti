@@ -47,12 +47,14 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
+import io.kud.tutti.controller.PhoneVolume
 import io.kud.tutti.controller.TuttiController
 import io.kud.tutti.platform.data.ThemeMode
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.platform.diagnostic.CrashLog
 import io.kud.tutti.platform.diagnostic.Diagnostics
 import io.kud.tutti.platform.discovery.TvDiscovery
+import io.kud.tutti.protocol.atv.V2Key
 import io.kud.tutti.ui.TuttiApp
 import io.kud.tutti.ui.common.CrashDialog
 import io.kud.tutti.ui.common.LocalMessages
@@ -225,8 +227,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * While the remote is in front: the phone's volume buttons drive the bar, and a hardware
-     * keyboard drives the TV (arrows → D-pad, Enter → OK, Esc → Back, text → IME).
+     * While the remote is in front: the phone's volume buttons drive the bar, or the TV when no bar
+     * is configured ([PhoneVolume]), and a hardware keyboard drives the TV (arrows → D-pad,
+     * Enter → OK, Esc → Back, text → IME).
      *
      * RestrictedApi is a false positive here: this overrides the public
      * android.app.Activity.dispatchKeyEvent, which androidx.core's ComponentActivity re-declares
@@ -238,9 +241,21 @@ class MainActivity : ComponentActivity() {
         if (controller.remoteInFront) {
             val code = event.keyCode
             val volumeKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-            if (volumeKey && controller.state.value.devices.bar != null) {
-                if (event.action == KeyEvent.ACTION_DOWN) controller.volumeStep(if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
-                return true
+            if (volumeKey) {
+                val up = code == KeyEvent.KEYCODE_VOLUME_UP
+                val down = event.action == KeyEvent.ACTION_DOWN
+                val devices = controller.state.value.devices
+                when (PhoneVolume.target(hasBar = devices.bar != null, hasTv = devices.tv != null)) {
+                    PhoneVolume.BAR -> {
+                        if (down) controller.volumeStep(if (up) 1 else -1)
+                        return true
+                    }
+                    PhoneVolume.TV -> {
+                        if (down) controller.key(if (up) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN)
+                        return true
+                    }
+                    PhoneVolume.PHONE -> Unit
+                }
             }
             if (!volumeKey && event.action == KeyEvent.ACTION_DOWN && isHardwareKeyboard(event)) {
                 if (controller.hardwareKey(code, controller.typing)) return true
