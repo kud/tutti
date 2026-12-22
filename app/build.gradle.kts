@@ -19,7 +19,8 @@ val releaseKeystore: String? = providers.environmentVariable("TUTTI_KEYSTORE_PAT
 
 android {
     namespace = "io.kud.tutti"
-    compileSdk = 37
+    // 37.1: Compose 1.13's AARs refuse to build against 37.0 (minCompileMinorSdk=1).
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = appId
@@ -124,6 +125,8 @@ android {
         val renders = listOf("TUTTI_RENDERS", "TUTTI_SHOWCASE").any { !System.getenv(it).isNullOrBlank() }
         unitTests.all {
             it.maxHeapSize = "2g"
+            // A failure's message and stack in the CI log, not only its line: reports can't always be fetched.
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
             if (!renders) it.exclude("**/*Renders*")
         }
     }
