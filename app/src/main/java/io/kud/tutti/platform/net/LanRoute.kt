@@ -11,6 +11,7 @@ import android.os.Build
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
+import io.kud.tutti.protocol.net.BlockedNetworks
 import io.kud.tutti.protocol.net.IpPrefix
 import io.kud.tutti.protocol.net.LanLink
 import io.kud.tutti.protocol.net.LanReach
@@ -42,6 +43,8 @@ object LanRoute {
     private val link = LanLink()
     /** LAN networks on offer by handle, guarded by [link]. */
     private val networks = HashMap<Long, Network>()
+    /** Which of them the system blocks for this app, for the event log only; guarded by [link]. */
+    private val blockedNetworks = BlockedNetworks()
     @Volatile private var started = false
     @Volatile private var onStep: (LanLink.Step) -> Unit = {}
 
@@ -78,10 +81,16 @@ object LanRoute {
                 synchronized(link) { follow(link.lanReach(network.networkHandle, reach)) }
             }
 
+            override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+                val label = viewOf(connectivity.getNetworkCapabilities(network))?.label ?: "network"
+                synchronized(link) { record(blockedNetworks.changed(network.networkHandle, label, blocked)) }
+            }
+
             override fun onLost(network: Network) {
                 synchronized(link) {
                     val step = link.lanLost(network.networkHandle)
                     networks.remove(network.networkHandle)
+                    blockedNetworks.lost(network.networkHandle)
                     follow(step)
                 }
             }
