@@ -19,7 +19,8 @@ val releaseKeystore: String? = providers.environmentVariable("TUTTI_KEYSTORE_PAT
 
 android {
     namespace = "io.kud.tutti"
-    compileSdk = 37
+    // 37.1: Compose 1.13's AARs refuse to build against 37.0 (minCompileMinorSdk=1).
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
         applicationId = appId
