@@ -41,7 +41,7 @@ F-Droid ships Erwann's signature, not its own: the recipe's `Binaries` points at
 
 ## Before submitting
 
-Rechecked on 2026-12-22 against F-Droid's inclusion policy and merge request template: an app needs 6 months of public development first, so nothing is submitted before 2027-04-21 (`fdroid-submission.md`, step 0). The ready-to-paste recipe and merge request text are in [`fdroid-submission.md`](fdroid-submission.md). Item 3 is only answered by F-Droid's build: the merge request's pipeline runs it.
+Rechecked on 2026-12-22 against F-Droid's inclusion policy and merge request template: an app needs 6 months of public development first, so nothing is submitted before 2027-05-03 (`fdroid-submission.md`, step 0). The ready-to-paste recipe and merge request text are in [`fdroid-submission.md`](fdroid-submission.md). Item 3 is only answered by F-Droid's build: the merge request's pipeline runs it.
 
 0. **Reproducible builds first (2026-11-20).** Nothing before 0.3.2 can be submitted: F-Droid's merge request template asks for reproducible builds and warns that an app first published with F-Droid's key cannot switch later, and those releases have no release-signed fdroid APK and carry the dependency metadata fdroidserver rejects. The recipe carries `Binaries` and `AllowedAPKSigningKeys`, installs JDK 21 and pins 0.3.3 ("Reproducibility" above).
 
