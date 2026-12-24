@@ -77,7 +77,13 @@ class RemoteSessionTest {
         val state = session.reduce(RemoteState(ready = true, currentApp = "a"), show).state
         assertEquals(ImeProbe(129, "Search"), state.imeProbe)
         assertEquals(1, state.imeShows)
-        assertEquals(2, session.reduce(state, show).state.imeShows)
+        assertEquals(1, session.reduce(state, show).state.imeShows, "re-announcing the same field counter is not a new field")
+        val nextShow = RemoteMessage(
+            remote_ime_show_request = RemoteImeShowRequest(
+                remote_text_field_status = RemoteTextFieldStatus(counter_field = 3, value_ = "y", int5 = 129, label = "Search"),
+            ),
+        )
+        assertEquals(2, session.reduce(state, nextShow).state.imeShows)
         val inject = RemoteMessage(remote_ime_key_inject = RemoteImeKeyInject(app_info = RemoteAppInfo(app_package = "b")))
         val after = session.reduce(state, inject).state
         assertNull(after.ime)

@@ -99,15 +99,18 @@ class AtvRemote(
                         }
                         // The TV changing field (or app): what was being held goes first, to the field it
                         // was typed for. The reducer is pure, so a dry run tells; the same field announced
-                        // again (a show request after the keyboard's start) changes nothing and flushes nothing.
-                        if (message.remote_ime_show_request != null || message.remote_ime_key_inject != null) {
+                        // again (a show request after the keyboard's start or an edit) changes nothing and
+                        // flushes nothing.
+                        val holding = synchronized(typing) { debounce.holding }
+                        if (holding && (message.remote_ime_show_request != null || message.remote_ime_key_inject != null)) {
                             val before = mutableState.value
-                            val after = session.reduce(before, message, now()).state
+                            val after = session.reduce(before, message, now(), holding = true).state
                             if (after.imeShows != before.imeShows || after.currentApp != before.currentApp || (before.ime != null && after.ime == null)) flushTyping()
                         }
+                        val stillHolding = synchronized(typing) { debounce.holding }
                         var replies: List<RemoteMessage> = emptyList()
                         mutableState.update { current ->
-                            val step = session.reduce(current, message, now())
+                            val step = session.reduce(current, message, now(), holding = stillHolding)
                             replies = step.replies
                             step.state
                         }
@@ -153,6 +156,13 @@ class AtvRemote(
         connection = null
         failure = null
         readJob?.cancel()
+        debounceJob?.cancel()
+        debounceJob = null
+        synchronized(typing) {
+            named.clear()
+            debounce.flush()
+            typing.clear()
+        }
         conn?.close()
         mutableState.update { it.disconnected() }
         mutableVoice.update { VoiceSession.disconnected(it, now()) }
@@ -322,36 +332,41 @@ class AtvRemote(
     private var answerWatch: Job? = null
 
     /**
-     * Once an edit is out, checks it was answered within [RemoteSession.ACK_MS] even if nothing
-     * more is typed: an unanswered one goes as keys then, not on the next keystroke.
+     * Once an edit is out, checks it was answered on the schedule [RemoteSession.settleDelayMs]
+     * says (the earlier resend with the other counters, or keys if a field never answered).
      */
     private fun watchAnswer() {
-        if (mutableState.value.imeSentAt == null || answerWatch?.isActive == true) return
+        if (RemoteSession.settleDelayMs(mutableState.value) == null || answerWatch?.isActive == true) return
         answerWatch = scope.launch {
             while (true) {
-                val sentAt = mutableState.value.imeSentAt ?: break
-                val wait = sentAt + RemoteSession.ackMs(mutableState.value) - now()
+                val state = mutableState.value
+                val sentAt = state.imeSentAt ?: break
+                val delayMs = RemoteSession.settleDelayMs(state) ?: break
+                val wait = sentAt + delayMs - now()
                 if (wait > 0) {
                     delay(wait)
                     continue
                 }
                 settleTyping()
                 drainTyping()
-                break
+                val after = mutableState.value
+                if (after.imeSentAt == sentAt && RemoteSession.settleDelayMs(after) == delayMs) break
             }
         }
     }
 
     /**
      * Before Enter: what was typed reaches the field first. An edit still unanswered gets the
-     * rest of [RemoteSession.ACK_MS] to be, then goes as keys; and Enter never overtakes the
-     * typing queue, or it submitted the field before its last letters.
+     * rest of its wait ([RemoteSession.settleDelayMs]) to be, then settles; and Enter never
+     * overtakes the typing queue, or it submitted the field before its last letters.
      */
     private suspend fun beforeEnter() {
         flushTyping()
-        val sentAt = mutableState.value.imeSentAt
-        if (sentAt != null) {
-            val wait = sentAt + RemoteSession.ackMs(mutableState.value) - now()
+        val state = mutableState.value
+        val sentAt = state.imeSentAt
+        val delayMs = RemoteSession.settleDelayMs(state)
+        if (sentAt != null && delayMs != null) {
+            val wait = sentAt + delayMs - now()
             if (wait > 0) withTimeoutOrNull(wait) { mutableState.first { it.imeSentAt == null } }
             settleTyping()
         }
