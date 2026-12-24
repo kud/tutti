@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -131,6 +132,8 @@ fun InputView(
     modifier: Modifier = Modifier,
     /** Text goes to the TV as key presses (no input session there): the status line says so. */
     byKeys: Boolean = false,
+    /** Bumped by [io.kud.tutti.protocol.atv.RemoteSession] only on TV-originated field updates. */
+    tvVersion: Int = 0,
 ) {
     val haptics = rememberHaptics()
     val resources = LocalResources.current
@@ -153,11 +156,14 @@ fun InputView(
         mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     }
 
-    // Follow the TV when its field changes on its side (autocomplete, another remote); our own
-    // echoes never get here (RemoteSession drops them). Never while the phone keyboard is
-    // composing a word: replacing the text under Gboard's composing region makes it commit the
-    // word again on top, which fed the "pphppph" loop. The next keystroke sends ours instead.
-    LaunchedEffect(field?.text) {
+    // Follow the TV only on TV-originated updates (tvVersion): our own debounced flushes and
+    // echoes never bump it, so typing, Backspace and Clear never snap back. Never while the
+    // phone keyboard is composing a word: replacing the text under Gboard's composing region
+    // makes it commit the word again on top, which fed the "pphppph" loop.
+    var lastTvVersion by remember { mutableIntStateOf(tvVersion) }
+    LaunchedEffect(tvVersion) {
+        if (tvVersion == lastTvVersion) return@LaunchedEffect
+        lastTvVersion = tvVersion
         val current = field ?: return@LaunchedEffect
         if (current.text != value.text && value.composition == null) {
             value = TextFieldValue(current.text, TextRange(current.selectionEnd.coerceIn(0, current.text.length)))

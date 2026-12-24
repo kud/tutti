@@ -543,6 +543,7 @@ fun RemoteScreen(
                     phase = InputRules.phase(input, tvReachable),
                     tvName = state.devices.tv?.name.orEmpty(),
                     byKeys = state.remote.imeDeaf || (!state.remote.imeSession && !state.remote.imeProbing && state.remote.keyed.isNotEmpty()),
+                    tvVersion = state.remote.imeTvVersion,
                     volume = state.volume.takeIf { state.bar.connected },
                     onText = ::typeText,
                     onEnter = {
