@@ -920,13 +920,24 @@ class TuttiController @Inject constructor(
                 links.update { it.copy(bar = Link.CONNECTING) }
                 linkTimings.started(io.kud.tutti.protocol.diagnostic.TimedLink.BAR, SystemClock.elapsedRealtime())
                 val connected = try {
-                    theatre.connect(bar.host)
+                    theatre.connect(bar.host, verifyFirst = true)
                     true
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: LocalNetworkPermissionMissing) {
                     lanMissing.value = true
                     linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "the local network permission is missing", error = e)) }
+                    false
+                } catch (e: io.kud.tutti.protocol.theatre.BarSilentException) {
+                    linkNotes.update {
+                        it.copy(
+                            bar = failureDetail(
+                                "soundbar: handshake (TCP 33336)",
+                                outcome = "port 33336 opened, then the bar sent nothing (check External control or unplug the bar for 10 s)",
+                                error = e,
+                            ),
+                        )
+                    }
                     false
                 } catch (e: Exception) {
                     linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "unreachable", error = e)) }
@@ -2614,11 +2625,26 @@ class TuttiController @Inject constructor(
     fun volumeStep(delta: Int) = volumeStep(delta, VolumeSource.APP)
 
     fun volumeStep(delta: Int, source: VolumeSource) {
-        // Level not known yet (the bar has not reported it): ask for it rather than guess a level to set.
+        if (!theatre.state.value.connected) {
+            if (atv.state.value.ready && delta != 0) {
+                val code = if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
+                val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
+                scope.launch { repeat(count) { atv.sendKey(code) } }
+            }
+            return
+        }
         // The bar hasn't reported its level this session: ask for it, and step from the level
-        // shown meanwhile (possibly last session's) rather than doing nothing.
+        // shown meanwhile (possibly last session's) or fall back to TV CEC rather than doing nothing.
         if (theatre.state.value.level(TheatreFeature.VOLUME) == null) scope.launch { theatre.get(TheatreFeature.VOLUME) }
-        val current = overrides.value.volume ?: state.value.volume ?: return
+        val current = overrides.value.volume ?: state.value.volume
+        if (current == null) {
+            if (atv.state.value.ready && delta != 0) {
+                val code = if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
+                val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
+                scope.launch { repeat(count) { atv.sendKey(code) } }
+            }
+            return
+        }
         setVolume(current + delta, source)
     }
 
@@ -2659,7 +2685,11 @@ class TuttiController @Inject constructor(
     }
 
     fun toggleMute() {
-        scope.launch { theatre.setToggle(TheatreFeature.MUTE, !state.value.muted) }
+        if (theatre.state.value.connected) {
+            scope.launch { theatre.setToggle(TheatreFeature.MUTE, !state.value.muted) }
+        } else if (atv.state.value.ready) {
+            scope.launch { atv.sendKey(V2Key.VOLUME_MUTE) }
+        }
     }
 
     /**
@@ -3867,6 +3897,7 @@ class TuttiController @Inject constructor(
         private const val WAKE_KEY_SETTLE_MS = 500L
         private const val MAX_MACRO_WAIT_MS = 30_000L
         private const val SECRET_ACK_TIMEOUT_MS = 12_000L
+        private const val MAX_TV_VOLUME_STEPS = 5
 
         /** Keys that commonly start, pause, or switch playback: nudge Cast instead of waiting 15 s. */
         private val CAST_NUDGE_KEYS = setOf(

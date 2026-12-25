@@ -240,7 +240,7 @@ class MainActivity : ComponentActivity() {
         if (controller.remoteInFront) {
             val code = event.keyCode
             val volumeKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-            if (volumeKey && controller.state.value.devices.bar != null) {
+            if (volumeKey && (controller.state.value.devices.bar != null || controller.state.value.links.tv == io.kud.tutti.controller.Link.ONLINE)) {
                 if (event.action == KeyEvent.ACTION_DOWN) controller.volumeStep(if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
                 return true
             }
