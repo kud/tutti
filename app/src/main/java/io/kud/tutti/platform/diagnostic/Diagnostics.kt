@@ -65,6 +65,7 @@ class Diagnostics @Inject constructor(
     private val identities: ClientIdentityStore,
     private val tls: TlsConnector,
     private val tcp: TcpConnector,
+    private val cast: io.kud.tutti.protocol.cast.CastConnector,
     private val discovery: TvDiscovery,
     private val lan: LocalNetworkPermission,
     private val target: dagger.Lazy<io.kud.tutti.controller.TargetController>,
@@ -106,6 +107,7 @@ class Diagnostics @Inject constructor(
                 // Keeps the scrubbed getPlayingContentInfo reply, to copy while an app plays.
                 developer = ui.prefs.developerMode,
                 barHttp = bar?.let { io.kud.tutti.platform.net.OkHttpBarHttpTransport(it.host, lan::require) },
+                cast = cast,
             )
             val environment = environment(targets, remoteIdentity != null)
             val publisher = launch {

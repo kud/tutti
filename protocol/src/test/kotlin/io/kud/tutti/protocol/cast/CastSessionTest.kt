@@ -352,4 +352,60 @@ class CastSessionTest {
         run.await()
         run.cancel()
     }
+
+    @Test fun `onReady fires once on first RECEIVER_STATUS and logs verified and receiver apps even without a media app`() = runTest {
+        val tv = FakeCast()
+        val events = mutableListOf<String>()
+        var readyCount = 0
+        val session = CastSession(
+            tv,
+            onReport = {},
+            clock = { NOW + testScheduler.currentTime },
+            nonce = CastFixtures.nonce(),
+            roots = listOf(CastFixtures.root),
+            onEvent = { events += it },
+            onReady = { readyCount++ },
+        )
+        val run = async { session.run() }
+        runCurrent()
+        assertEquals(0, readyCount)
+
+        tv.deliver(CastFraming.binary(CastSession.RECEIVER, CastSession.SENDER, CastDeviceAuth.NAMESPACE, CastFixtures.reply()))
+        runCurrent()
+        assertEquals(0, readyCount)
+        assertEquals(listOf("device auth verified"), events)
+
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, """{"type":"RECEIVER_STATUS","status":{"applications":[]}}"""))
+        runCurrent()
+        assertEquals(1, readyCount)
+        assertEquals(listOf("device auth verified", "receiver apps: none"), events)
+
+        // A second identical RECEIVER_STATUS neither fires onReady again nor spams the event log.
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, """{"type":"RECEIVER_STATUS","status":{"applications":[]}}"""))
+        runCurrent()
+        assertEquals(1, readyCount)
+        assertEquals(listOf("device auth verified", "receiver apps: none"), events)
+
+        tv.close()
+        run.await()
+        run.cancel()
+    }
+
+    @Test fun `cancelling before RECEIVER_STATUS never triggers onReady`() = runTest {
+        val tv = FakeCast()
+        var readyCount = 0
+        val session = CastSession(
+            tv,
+            onReport = {},
+            clock = { NOW },
+            nonce = CastFixtures.nonce(),
+            roots = listOf(CastFixtures.root),
+            onReady = { readyCount++ },
+        )
+        val run = async { session.run() }
+        runCurrent()
+        run.cancel()
+        runCurrent()
+        assertEquals(0, readyCount)
+    }
 }

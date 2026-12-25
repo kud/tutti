@@ -23,6 +23,7 @@
     <string name="diagnostic_plane_discovery">Discovery</string>
     <string name="diagnostic_plane_rest">TV · REST API</string>
     <string name="diagnostic_plane_remote">TV · Android TV remote</string>
+    <string name="diagnostic_plane_cast">TV · Google Cast</string>
     <string name="diagnostic_plane_bar">Soundbar</string>
     <string name="diagnostic_plane_bar_http">Soundbar · port 54545</string>
     <string name="diagnostic_plane_cloud">Sony connection</string>
@@ -36,6 +37,9 @@
     <string name="diagnostic_step_remote_pairing_port">Pairing port</string>
     <string name="diagnostic_step_remote_tls">Encrypted connection</string>
     <string name="diagnostic_step_remote_session">Remote session</string>
+    <string name="diagnostic_step_cast_tls">Cast connection (port 8009)</string>
+    <string name="diagnostic_step_cast_auth">Cast device authentication</string>
+    <string name="diagnostic_step_cast_status">Now playing status</string>
     <string name="diagnostic_step_bar_connect">Connection to port 33336</string>
     <string name="diagnostic_step_bar_features">Reading settings</string>
     <string name="diagnostic_step_bar_voicezoom">Voice Zoom 3</string>

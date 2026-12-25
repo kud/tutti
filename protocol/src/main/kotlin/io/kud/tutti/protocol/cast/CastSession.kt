@@ -60,12 +60,15 @@ class CastSession(
     private val onReading: (CastReading) -> Unit = {},
     /** Lines for developer mode's event log ([CastLogLines]): states and presence, never viewing data. */
     private val onEvent: (String) -> Unit = {},
+    /** Fires once after device auth succeeds and the first RECEIVER_STATUS arrives, never on cancel. */
+    private val onReady: () -> Unit = {},
 ) {
     private val decoder = CastFrameDecoder()
     private val reducer = CastStatusReducer()
     private val sendLock = Mutex()
     private val requestId = java.util.concurrent.atomic.AtomicInteger()
     @Volatile private var verified = false
+    @Volatile private var readyFired = false
     @Volatile private var app: CastApp? = null
 
     /** Bounded quick re-asks (every heartbeat) while an active media app is still buffering or silent. */
@@ -77,6 +80,9 @@ class CastSession(
 
     /** The last media line logged: an unchanged status every refresh is not news. */
     private var lastMediaLine: String? = null
+
+    /** The last receiver app summary logged: avoids repeating identical status on every refresh. */
+    private var lastReceiverSummary: String? = null
 
     /** Whether "asking the receiver again" is already in the log since the last app change. */
     @Volatile private var askLogged = false
@@ -234,6 +240,7 @@ class CastSession(
                 is CastAuthResult.Failed -> CastEnd.Untrusted(r.reason)
                 CastAuthResult.Verified -> {
                     verified = true
+                    onEvent(CastLogLines.verified())
                     send(text(RECEIVER, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""))
                     receiverStatus()
                     null
@@ -292,6 +299,15 @@ class CastSession(
     }
 
     private suspend fun onReceiverStatus(payload: kotlinx.serialization.json.JsonObject) {
+        if (!readyFired) {
+            readyFired = true
+            onReady()
+        }
+        val summary = CastStatusParser.appsSummary(payload)
+        if (summary != lastReceiverSummary) {
+            lastReceiverSummary = summary
+            onEvent(CastLogLines.receiverApps(summary))
+        }
         val next = CastStatusParser.mediaApp(payload)
         val current = app
         if (next?.transportId == current?.transportId && next?.sessionId == current?.sessionId) return
