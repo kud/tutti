@@ -260,16 +260,20 @@ class CastWatcher(
                 liveConnection = connection
                 try {
                     var reported = false
-                    val emit: (CastReport) -> Unit = {
+                    fun markReady() {
                         if (!reported) {
                             reported = true
-                            onReady(clock() - started)
-                            event(CastLogLines.ready(clock() - started))
+                            val elapsed = clock() - started
+                            onReady(elapsed)
+                            event(CastLogLines.ready(elapsed))
                         }
-                        fold { onReport(it, clock()) }
+                    }
+                    val emit: (CastReport) -> Unit = { report ->
+                        if (runSession != null && report !is CastReport.Unknown) markReady()
+                        fold { onReport(report, clock()) }
                     }
                     runSession?.invoke(connection, emit) ?: run {
-                        val session = CastSession(connection, emit, onReading = onReading, onEvent = event)
+                        val session = CastSession(connection, emit, onReading = onReading, onEvent = event, onReady = ::markReady)
                         live = session
                         try {
                             session.run()

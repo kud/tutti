@@ -311,4 +311,16 @@ class CastStatusTest {
         assertNull(next.imageUrl)
         assertNull(next.metadataType)
     }
+
+    @Test fun `appsSummary lists app ids, idle flag and media namespace without displayName or statusText`() {
+        val payload = json(
+            """{"type":"RECEIVER_STATUS","status":{"applications":[
+              {"appId":"BACKDROP","displayName":"Secret Name","statusText":"Secret Show","isIdleScreen":true,"transportId":"t-0","namespaces":[{"name":"urn:x-cast:com.google.cast.debugoverlay"}]},
+              {"appId":"APP1","displayName":"Player","isIdleScreen":false,"transportId":"t-1","namespaces":[{"name":"urn:x-cast:com.google.cast.media"}]}
+            ]}}""",
+        )
+        val summary = CastStatusParser.appsSummary(payload)
+        assertEquals("BACKDROP(idle,no-media:debugoverlay), APP1(media)", summary)
+        assertEquals("none", CastStatusParser.appsSummary(json("""{"type":"RECEIVER_STATUS","status":{"applications":[]}}""")))
+    }
 }

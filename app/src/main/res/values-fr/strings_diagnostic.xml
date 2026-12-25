@@ -23,6 +23,7 @@
     <string name="diagnostic_plane_discovery">Découverte</string>
     <string name="diagnostic_plane_rest">TV · API REST</string>
     <string name="diagnostic_plane_remote">TV · télécommande Android TV</string>
+    <string name="diagnostic_plane_cast">TV · Google Cast</string>
     <string name="diagnostic_plane_bar">Barre de son</string>
     <string name="diagnostic_plane_bar_http">Barre de son · port 54545</string>
     <string name="diagnostic_plane_cloud">Connexion Sony</string>
@@ -36,6 +37,9 @@
     <string name="diagnostic_step_remote_pairing_port">Port d’association</string>
     <string name="diagnostic_step_remote_tls">Connexion chiffrée</string>
     <string name="diagnostic_step_remote_session">Session de télécommande</string>
+    <string name="diagnostic_step_cast_tls">Connexion Cast (port 8009)</string>
+    <string name="diagnostic_step_cast_auth">Authentification Cast</string>
+    <string name="diagnostic_step_cast_status">Lecture en cours</string>
     <string name="diagnostic_step_bar_connect">Connexion au port 33336</string>
     <string name="diagnostic_step_bar_features">Lecture des réglages</string>
     <string name="diagnostic_step_bar_voicezoom">Voice Zoom 3</string>

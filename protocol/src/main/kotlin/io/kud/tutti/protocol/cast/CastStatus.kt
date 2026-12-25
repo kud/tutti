@@ -208,6 +208,33 @@ object CastStatusParser {
         return (candidates.firstOrNull { !it.second } ?: candidates.firstOrNull())?.first
     }
 
+    /**
+     * Safe summary of `status.applications` for diagnostics and developer logs: app ids, idle flag,
+     * and media namespace presence (never displayName, statusText, transportId or sessionId).
+     */
+    fun appsSummary(payload: JsonObject): String {
+        val apps = (payload["status"] as? JsonObject)?.get("applications") as? JsonArray ?: return "none"
+        if (apps.isEmpty()) return "none"
+        return apps.mapNotNull { it as? JsonObject }.joinToString(", ") { app ->
+            val id = app.string("appId") ?: "?"
+            val idle = (app["isIdleScreen"] as? JsonPrimitive)?.contentOrNull == "true"
+            val namespaces = (app["namespaces"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonObject)?.string("name") }
+                .orEmpty()
+            val hasMedia = CastNamespaces.MEDIA in namespaces
+            val tags = buildList {
+                if (idle) add("idle")
+                if (hasMedia) {
+                    add("media")
+                } else {
+                    val short = namespaces.map { it.substringAfterLast('.') }.distinct().take(3)
+                    add(if (short.isEmpty()) "no-ns" else "no-media:${short.joinToString("+")}")
+                }
+            }
+            "$id(${tags.joinToString(",")})"
+        }.ifEmpty { "none" }
+    }
+
     internal fun mediaEntries(payload: JsonObject): List<JsonObject> =
         (payload["status"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
 
