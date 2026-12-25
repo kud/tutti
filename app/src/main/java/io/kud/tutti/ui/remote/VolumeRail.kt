@@ -160,18 +160,26 @@ fun VolumeRail(
     val density = LocalDensity.current
 
     // A step key: the controller steps (and bumps at a wall); here, the tick inside the range or the
-    // stretch against the wall, as a drag gets. In TV CEC fallback (!connected && canStep), tick each step.
+    // stretch against the wall, as a drag gets. In TV CEC fallback, tick allowed steps and stretch
+    // against the cap wall when + is blocked by an active cap (controller emits VolumeLimit).
     val step = step@{ delta: Int ->
         stepBy(delta)
-        if (!connected) {
-            haptics.tick()
+        val cecFallback = !connected || currentVolume == null
+        if (cecFallback) {
+            if (!io.kud.tutti.controller.VolumeRules.cecStepAllowed(delta, currentCap)) {
+                if (!reduced) {
+                    stretchOrigin = 1f
+                    scope.launch {
+                        stretch.animateTo(STRETCH, Motion.pressIn())
+                        stretch.animateTo(1f, Motion.snappy())
+                    }
+                }
+            } else {
+                haptics.tick()
+            }
             return@step
         }
-        // An unknown level: the controller asks the bar for it (or falls back to TV CEC); tick once.
-        val now = currentVolume ?: run {
-            haptics.tick()
-            return@step
-        }
+        val now = currentVolume ?: return@step
         val ceiling = wallFor(currentCap, currentGuard, now)
         val next = VolumeSteps.step(now, delta, ceiling)
         val feel = VolumeSteps.feel(now, next, ceiling, currentLandmarks)
@@ -384,12 +392,14 @@ fun VolumeRail(
                     }
                 }
             }
+            val upBlockedByCap = (!connected || currentVolume == null) && currentCap != null
             RailKey(
                 icon = R.drawable.ic_add,
                 label = stringResource(R.string.volume_up),
+                state = if (upBlockedByCap) stringResource(R.string.volume_cec_cap_blocked) else null,
                 enabled = keysEnabled,
                 onPress = { step(+1) },
-                repeats = connected,
+                repeats = connected && !upBlockedByCap,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = KEY_INSET),
             )
             RailKey(

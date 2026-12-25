@@ -194,8 +194,8 @@ sealed interface TuttiEvent {
     /** The last scene was undone: [failedSteps] of its restoring steps did not apply. */
     data class SceneUndone(val sceneName: String?, val failedSteps: Int, val detail: String? = null) : TuttiEvent
 
-    /** Volume hit 0, 100 or the active scene's cap: soft bump. */
-    data object VolumeLimit : TuttiEvent
+    /** Volume hit 0, 100, the guard, or a cap (with [cecCapBlocked] when CEC volume up was blocked). */
+    data class VolumeLimit(val cecCapBlocked: Boolean = false) : TuttiEvent
 
     /** [detail] is the redacted technical detail, for "Copy details". */
     /** [keyRefused]: the TV refused IP control's key (401/403), so the words say so. */

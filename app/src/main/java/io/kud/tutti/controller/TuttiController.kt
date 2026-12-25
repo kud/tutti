@@ -929,6 +929,7 @@ class TuttiController @Inject constructor(
                     continue
                 }
                 val attemptEpoch = wakeEpoch.value
+                val attemptRetry = barRetryEpoch.value
                 // No local-network permission, no socket: say it and keep ticking slowly, so a
                 // grant comes back into the loop at once (onLanPermissionGranted wakes it).
                 if (lan.missing()) lanMissing.value = true
@@ -946,8 +947,10 @@ class TuttiController @Inject constructor(
                     false
                 } catch (e: io.kud.tutti.protocol.theatre.BarSilentException) {
                     silent = true
-                    barSilentHost = bar.host
-                    barSilentUntilMs = SystemClock.elapsedRealtime() + SILENT_BAR_RETRY_MS
+                    if (barRetryEpoch.value == attemptRetry) {
+                        barSilentHost = bar.host
+                        barSilentUntilMs = SystemClock.elapsedRealtime() + SILENT_BAR_RETRY_MS
+                    }
                     linkNotes.update {
                         it.copy(
                             bar = failureDetail(
@@ -2620,7 +2623,7 @@ class TuttiController @Inject constructor(
             is VolumeDecision.Send -> sendVolume(decision.level, ceiling, line)
             is VolumeDecision.Held -> {
                 // The guard is a wall too: the bump, and the level stops exactly on it.
-                mutableEvents.tryEmit(TuttiEvent.VolumeLimit)
+                mutableEvents.tryEmit(TuttiEvent.VolumeLimit())
                 decision.send?.let { sendVolume(it, ceiling, line, bump = false) }
                 if (decision.ask) {
                     guard.update { it.copy(ask = VolumeAsk(decision.threshold, decision.wanted)) }
@@ -2633,7 +2636,7 @@ class TuttiController @Inject constructor(
     }
 
     private fun sendVolume(clamped: Int, ceiling: Int, line: Int, bump: Boolean = true) {
-        if (bump && (clamped == 0 || clamped == ceiling)) mutableEvents.tryEmit(TuttiEvent.VolumeLimit)
+        if (bump && (clamped == 0 || clamped == ceiling)) mutableEvents.tryEmit(TuttiEvent.VolumeLimit())
         // Below the line again: the guard re-arms at once, before a lagging state could let a step through.
         if (clamped < line) guard.update { if (it.unlocked || it.notice) it.copy(unlocked = false, notice = false) else it }
         setOverride { it.copy(volume = clamped) }
@@ -2656,11 +2659,7 @@ class TuttiController @Inject constructor(
 
     fun volumeStep(delta: Int, source: VolumeSource) {
         if (!theatre.state.value.connected) {
-            if (atv.state.value.ready && delta != 0) {
-                val code = if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
-                val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
-                scope.launch { repeat(count) { atv.sendKey(code) } }
-            }
+            stepViaTvCec(delta)
             return
         }
         // The bar hasn't reported its level this session: ask for it, and step from the level
@@ -2668,14 +2667,21 @@ class TuttiController @Inject constructor(
         if (theatre.state.value.level(TheatreFeature.VOLUME) == null) scope.launch { theatre.get(TheatreFeature.VOLUME) }
         val current = overrides.value.volume ?: state.value.volume
         if (current == null) {
-            if (atv.state.value.ready && delta != 0) {
-                val code = if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
-                val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
-                scope.launch { repeat(count) { atv.sendKey(code) } }
-            }
+            stepViaTvCec(delta)
             return
         }
         setVolume(current + delta, source)
+    }
+
+    private fun stepViaTvCec(delta: Int) {
+        if (!atv.state.value.ready || delta == 0) return
+        if (!VolumeRules.cecStepAllowed(delta, state.value.volumeCap)) {
+            mutableEvents.tryEmit(TuttiEvent.VolumeLimit(cecCapBlocked = true))
+            return
+        }
+        val code = if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
+        val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
+        scope.launch { repeat(count) { atv.sendKey(code) } }
     }
 
     /** The high-volume guard's settings (Settings › Remote & dock). */

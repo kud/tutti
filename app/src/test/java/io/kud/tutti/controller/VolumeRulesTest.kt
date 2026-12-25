@@ -127,4 +127,16 @@ class VolumeRulesTest {
         assertEquals(listOf(30), VolumeRules.landmarks(listOf(30, 30), armed.copy(unlocked = true), tonight = null))
         assertEquals(listOf(12), VolumeRules.landmarks(listOf(12, 0, 100), armed.copy(enabled = false), tonight = null))
     }
+
+    @Test
+    fun `cec fallback blocks volume up while a cap is active, still allows down, and allows up with no cap`() {
+        assertFalse(VolumeRules.cecStepAllowed(delta = +1, volumeCap = 25))
+        assertFalse(VolumeRules.cecStepAllowed(delta = +3, volumeCap = 0))
+        assertTrue(VolumeRules.cecStepAllowed(delta = -1, volumeCap = 25))
+        assertTrue(VolumeRules.cecStepAllowed(delta = -1, volumeCap = 0))
+        assertTrue(VolumeRules.cecStepAllowed(delta = +1, volumeCap = null))
+        assertTrue(VolumeRules.cecStepAllowed(delta = -1, volumeCap = null))
+        assertFalse(VolumeRules.cecStepAllowed(delta = 0, volumeCap = null))
+        assertFalse(VolumeRules.cecStepAllowed(delta = 0, volumeCap = 25))
+    }
 }

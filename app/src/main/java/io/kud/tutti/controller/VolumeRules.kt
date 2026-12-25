@@ -119,6 +119,13 @@ object VolumeRules {
     fun withPreset(stored: List<Int?>, slot: Int, level: Int?): List<Int?> =
         presets(stored).mapIndexed { index, value -> if (index == slot) level?.coerceIn(0, TuttiController.MAX_VOLUME) else value }
 
+    /**
+     * Whether a relative volume step over TV HDMI-CEC (when the bar isn't answering or its level
+     * is unknown) is allowed. Volume down is always allowed; volume up is blocked while an active
+     * cap (scene cap or tonight's cap) is set so CEC can never push past it blindly.
+     */
+    fun cecStepAllowed(delta: Int, volumeCap: Int?): Boolean = delta < 0 || (delta > 0 && volumeCap == null)
+
     /** A threshold the settings can hold: never 0 (everything would ask), never the top. */
     fun threshold(level: Int): Int = level.coerceIn(MIN_GUARD, TuttiController.MAX_VOLUME - 1)
 
