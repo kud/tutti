@@ -824,6 +824,7 @@ fun RemoteScreen(
                                 cap = state.volumeCap,
                                 muted = state.muted,
                                 enabled = state.bar.connected,
+                                canStep = state.bar.connected || state.links.tv == Link.ONLINE,
                                 onVolume = controller::setVolume,
                                 onStep = controller::volumeStep,
                                 onMute = controller::toggleMute,

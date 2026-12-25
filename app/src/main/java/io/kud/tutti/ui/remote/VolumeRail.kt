@@ -107,6 +107,8 @@ fun VolumeRail(
     onStep: (Int) -> Unit,
     onMute: () -> Unit,
     modifier: Modifier = Modifier,
+    /** True when +/−/Mute can step volume even without a live bar link (e.g. via TV HDMI-CEC). */
+    canStep: Boolean = enabled,
     /** The high-volume guard's line while it can stop a change ([TuttiUiState.volumeGuardLine]): the rail's soft wall. */
     guardLine: Int? = null,
     /** A tap on the level's number opens the volume sheet (exact level, saved levels, cap for tonight). */
@@ -125,6 +127,7 @@ fun VolumeRail(
     val toggleMute by rememberUpdatedState(onMute)
     val stepBy by rememberUpdatedState(onStep)
     val connected = enabled
+    val keysEnabled = connected || canStep
     val scope = rememberCoroutineScope()
     val reduced by rememberUpdatedState(LocalReducedMotion.current)
     val stretch = remember { Animatable(1f) }
@@ -148,6 +151,7 @@ fun VolumeRail(
     val openLabel = stringResource(R.string.volume_open_sheet)
     val openLevel by rememberUpdatedState(onOpenLevel)
     val state = when {
+        !connected && canStep -> stringResource(R.string.volume_state_tv_fallback)
         !connected -> stringResource(R.string.volume_state_disconnected)
         shown == null -> stringResource(R.string.volume_state_unknown)
         muted -> stringResource(R.string.volume_state_muted, shown)
@@ -156,11 +160,18 @@ fun VolumeRail(
     val density = LocalDensity.current
 
     // A step key: the controller steps (and bumps at a wall); here, the tick inside the range or the
-    // stretch against the wall, as a drag gets.
+    // stretch against the wall, as a drag gets. In TV CEC fallback (!connected && canStep), tick each step.
     val step = step@{ delta: Int ->
         stepBy(delta)
-        // An unknown level: the controller asks the bar for it; nothing to tick yet.
-        val now = currentVolume ?: return@step
+        if (!connected) {
+            haptics.tick()
+            return@step
+        }
+        // An unknown level: the controller asks the bar for it (or falls back to TV CEC); tick once.
+        val now = currentVolume ?: run {
+            haptics.tick()
+            return@step
+        }
         val ceiling = wallFor(currentCap, currentGuard, now)
         val next = VolumeSteps.step(now, delta, ceiling)
         val feel = VolumeSteps.feel(now, next, ceiling, currentLandmarks)
@@ -208,7 +219,7 @@ fun VolumeRail(
                         if (onOpenLevel != null) {
                             customActions = listOf(CustomAccessibilityAction(openLabel) { openLevel?.invoke(); true })
                         }
-                    } else {
+                    } else if (!keysEnabled) {
                         disabled()
                     }
                 }
@@ -376,31 +387,32 @@ fun VolumeRail(
             RailKey(
                 icon = R.drawable.ic_add,
                 label = stringResource(R.string.volume_up),
-                enabled = connected,
+                enabled = keysEnabled,
                 onPress = { step(+1) },
-                repeats = true,
+                repeats = connected,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = KEY_INSET),
             )
             RailKey(
                 icon = R.drawable.ic_remove,
                 label = stringResource(R.string.volume_down),
-                enabled = connected,
+                enabled = keysEnabled,
                 onPress = { step(-1) },
                 repeats = true,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = MINUS_BOTTOM),
             )
-            // One speaker, always at the foot, so it never moves: the mute key while connected (the
-            // slash and an inverted disc when muted), the crossed speaker, untappable, when the bar is gone.
+            // One speaker, always at the foot, so it never moves: the mute key while connected or
+            // stepping via TV CEC (the slash and an inverted disc when muted), the crossed speaker,
+            // untappable, only when neither the bar nor the TV can take volume.
             RailKey(
                 icon = when {
-                    !connected -> R.drawable.ic_no_sound
-                    muted -> R.drawable.ic_volume_off
+                    !keysEnabled -> R.drawable.ic_no_sound
+                    connected && muted -> R.drawable.ic_volume_off
                     else -> R.drawable.ic_volume_up
                 },
-                label = stringResource(if (muted) R.string.volume_unmute else R.string.volume_mute),
-                state = if (muted) stringResource(R.string.volume_muted) else null,
-                enabled = connected,
-                selected = muted,
+                label = stringResource(if (connected && muted) R.string.volume_unmute else R.string.volume_mute),
+                state = if (connected && muted) stringResource(R.string.volume_muted) else null,
+                enabled = keysEnabled,
+                selected = connected && muted,
                 dimWhenOff = false,
                 onPress = {
                     haptics.click()

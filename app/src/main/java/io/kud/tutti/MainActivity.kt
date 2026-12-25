@@ -240,8 +240,14 @@ class MainActivity : ComponentActivity() {
         if (controller.remoteInFront) {
             val code = event.keyCode
             val volumeKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-            if (volumeKey && controller.state.value.devices.bar != null) {
-                if (event.action == KeyEvent.ACTION_DOWN) controller.volumeStep(if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
+            if (volumeKey && (controller.state.value.devices.bar != null || controller.state.value.links.tv == io.kud.tutti.controller.Link.ONLINE)) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val up = code == KeyEvent.KEYCODE_VOLUME_UP
+                    val barLive = controller.state.value.bar.connected
+                    if (!up || barLive || event.repeatCount == 0) {
+                        controller.volumeStep(if (up) 1 else -1)
+                    }
+                }
                 return true
             }
             if (!volumeKey && event.action == KeyEvent.ACTION_DOWN && isHardwareKeyboard(event)) {
