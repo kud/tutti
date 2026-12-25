@@ -23,13 +23,13 @@ object CastArtwork {
      * - `images.metahub.space`: Nuvio's posters and backdrops from its default addon, Cinemeta
      *   (`v3-cinemeta.strem.io`), whose meta names `images.metahub.space/poster/small/<imdb id>/img`
      *   and `.../background/medium/<imdb id>/img` (fetched 2026-11-11: a 200 with no redirect, the
-     *   poster about 31 KiB; a medium background can pass [MAX_BYTES] and then stays the icon).
+     *   poster about 31 KiB; backdrops can exceed 512 KiB and are downsampled on decode).
      * Add a host only with the app that needs it, and name it in docs/privacy.mdx.
      */
     val HOSTS = setOf("i.ytimg.com", "lh3.googleusercontent.com", "image.tmdb.org", "images.metahub.space")
 
-    /** A thumbnail is tens of KiB; anything past this is not one. */
-    const val MAX_BYTES = 512 * 1024
+    /** Cap raw artwork payload at 2 MiB (matching Cinemeta); decoded bitmaps are downsampled to tile width. */
+    const val MAX_BYTES = 2 * 1024 * 1024
 
     /** Longer than any real thumbnail URL; a guard against a status stuffed with junk. */
     const val MAX_URL_LENGTH = 2048

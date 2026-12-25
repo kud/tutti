@@ -282,4 +282,74 @@ class CastSessionTest {
         }
         run.cancel()
     }
+
+    @Test fun `unanswered media polls re-connect the virtual transport without dropping the session`() = runTest {
+        val tv = FakeCast()
+        val session = CastSession(tv, { }, clock = { NOW + testScheduler.currentTime }, nonce = CastFixtures.nonce(), roots = listOf(CastFixtures.root))
+        val run = async { session.run() }
+        runCurrent()
+        tv.deliver(CastFraming.binary(CastSession.RECEIVER, CastSession.SENDER, CastDeviceAuth.NAMESPACE, CastFixtures.reply()))
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, app("APP1", "t-1")))
+        runCurrent()
+        fun appConnects() = tv.sent.count { it.destination_id == "t-1" && it.namespace == CastNamespaces.CONNECTION }
+        assertEquals(1, appConnects())
+
+        // Poll 1 happened on start (unanswered=1). Next heartbeat sends poll 2 (unanswered=2).
+        testScheduler.advanceTimeBy(CastSession.HEARTBEAT_MS + 1)
+        runCurrent()
+        assertEquals(1, appConnects())
+
+        // Third poll sees 2 consecutive unanswered polls and re-CONNECTs before GET_STATUS.
+        testScheduler.advanceTimeBy(CastSession.HEARTBEAT_MS + 1)
+        runCurrent()
+        assertEquals(2, appConnects(), "expected virtual transport re-CONNECT after 2 unanswered polls")
+
+        tv.close()
+        run.await()
+        run.cancel()
+    }
+
+    @Test fun `refreshNow polls both the media app and the receiver immediately`() = runTest {
+        val tv = FakeCast()
+        val session = CastSession(tv, { }, clock = { NOW + testScheduler.currentTime }, nonce = CastFixtures.nonce(), roots = listOf(CastFixtures.root))
+        val run = async { session.run() }
+        runCurrent()
+        tv.deliver(CastFraming.binary(CastSession.RECEIVER, CastSession.SENDER, CastDeviceAuth.NAMESPACE, CastFixtures.reply()))
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, app("APP1", "t-1")))
+        runCurrent()
+        fun mediaGets() = tv.sent.count { it.namespace == CastNamespaces.MEDIA && it.payload_utf8?.contains("GET_STATUS") == true }
+        fun receiverGets() = tv.sent.count { it.namespace == CastNamespaces.RECEIVER && it.payload_utf8?.contains("GET_STATUS") == true }
+        val mediaBefore = mediaGets()
+        val receiverBefore = receiverGets()
+
+        session.refreshNow()
+        assertEquals(mediaBefore + 1, mediaGets())
+        assertEquals(receiverBefore + 1, receiverGets())
+
+        tv.close()
+        run.await()
+        run.cancel()
+    }
+
+    @Test fun `a new sessionId on the same transportId reconnects and asks for status`() = runTest {
+        val tv = FakeCast()
+        val session = CastSession(tv, { }, clock = { NOW + testScheduler.currentTime }, nonce = CastFixtures.nonce(), roots = listOf(CastFixtures.root))
+        val run = async { session.run() }
+        runCurrent()
+        tv.deliver(CastFraming.binary(CastSession.RECEIVER, CastSession.SENDER, CastDeviceAuth.NAMESPACE, CastFixtures.reply()))
+        fun appWithSession(sessionId: String) =
+            """{"type":"RECEIVER_STATUS","status":{"applications":[{"appId":"APP1","transportId":"t-1","sessionId":"$sessionId","namespaces":[{"name":"${CastNamespaces.MEDIA}"}]}]}}"""
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, appWithSession("s-1")))
+        runCurrent()
+        fun appConnects() = tv.sent.count { it.destination_id == "t-1" && it.namespace == CastNamespaces.CONNECTION }
+        assertEquals(1, appConnects())
+
+        tv.deliver(fromTv(CastSession.RECEIVER, CastNamespaces.RECEIVER, appWithSession("s-2")))
+        runCurrent()
+        assertEquals(2, appConnects(), "a new sessionId on the same transportId must re-CONNECT")
+
+        tv.close()
+        run.await()
+        run.cancel()
+    }
 }

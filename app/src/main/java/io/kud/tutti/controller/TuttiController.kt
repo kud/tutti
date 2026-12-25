@@ -151,6 +151,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.cancelAndJoin
@@ -444,7 +445,20 @@ class TuttiController @Inject constructor(
         active = CastWatcher.activeFrom(
             inFront = combine(remoteFront, appInForeground, castKeep) { front, fg, keep -> (front && fg) || keep },
             host = store.devices.map { it.tv?.host }.distinctUntilChanged(),
-            tvOn = combine(state.map { it.powered }, castKeep) { powered, keep -> powered == true || (keep && powered != false) }.distinctUntilChanged(),
+            tvOn = combine(
+                state.map { it.powered },
+                links.map { it.tvShown.link == Link.CONNECTING },
+                castKeep,
+            ) { powered, reconnecting, keep -> Triple(powered, reconnecting, keep) }
+                .runningFold(false) { wasOn, (powered, reconnecting, keep) ->
+                    when {
+                        powered == true -> true
+                        powered == false -> false
+                        keep -> true
+                        else -> wasOn && reconnecting
+                    }
+                }
+                .distinctUntilChanged(),
         ),
         clock = System::currentTimeMillis,
         log = { Log.i(TAG, it) },
@@ -472,6 +486,9 @@ class TuttiController @Inject constructor(
 
     /** Asks the Cast app in front to play at [rate] (the Playback sheet's Speed picker). */
     suspend fun setCastSpeed(rate: Double): io.kud.tutti.protocol.cast.CastSpeedResult = castWatcher.setSpeed(rate)
+
+    /** Nudges Cast to poll the TV right away (e.g. when the Playback sheet opens). */
+    fun refreshCast() = castWatcher.refreshSoon(followUp = true)
 
     /** Receiver apps that refused a SEEK this run: Say again? hides for them. */
     val castSeekRefused: StateFlow<Set<String>> get() = castWatcher.seekRefused
@@ -1597,6 +1614,7 @@ class TuttiController @Inject constructor(
         // Bounded (KeyBacklog): a socket slow to drain drops keys rather than piling them up to
         // arrive after the finger has lifted.
         if (!keyBacklog.tryAcquire()) return
+        if (keyCode in CAST_NUDGE_KEYS) castWatcher.refreshSoon(followUp = true)
         scope.launch {
             try {
                 keyOrder.withLock { sendTvKey(keyCode, long = false) }
@@ -1607,7 +1625,10 @@ class TuttiController @Inject constructor(
     }
 
     /** Awaited single TV key for background automations ([io.kud.tutti.auto.AutoPlayback]). */
-    internal suspend fun sendKeyAwait(keyCode: Int): Boolean = keyOrder.withLock { sendTvKey(keyCode, long = false) }
+    internal suspend fun sendKeyAwait(keyCode: Int): Boolean {
+        if (keyCode in CAST_NUDGE_KEYS) castWatcher.refreshSoon(followUp = true)
+        return keyOrder.withLock { sendTvKey(keyCode, long = false) }
+    }
 
     private val keyBacklog = KeyBacklog()
 
@@ -3846,6 +3867,20 @@ class TuttiController @Inject constructor(
         private const val WAKE_KEY_SETTLE_MS = 500L
         private const val MAX_MACRO_WAIT_MS = 30_000L
         private const val SECRET_ACK_TIMEOUT_MS = 12_000L
+
+        /** Keys that commonly start, pause, or switch playback: nudge Cast instead of waiting 15 s. */
+        private val CAST_NUDGE_KEYS = setOf(
+            V2Key.DPAD_CENTER,
+            V2Key.ENTER,
+            V2Key.NUMPAD_ENTER,
+            V2Key.MEDIA_PLAY_PAUSE,
+            V2Key.MEDIA_PLAY,
+            V2Key.MEDIA_PAUSE,
+            V2Key.MEDIA_NEXT,
+            V2Key.MEDIA_PREVIOUS,
+            V2Key.MEDIA_FAST_FORWARD,
+            V2Key.MEDIA_REWIND,
+        )
     }
 }
 

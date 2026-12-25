@@ -1091,6 +1091,9 @@ fun RemoteScreen(
 
     val liveCard = heldCardShowing(state)
     val keysPinner = rememberDockPinner(state, controller)
+    LaunchedEffect(playbackFor != null) {
+        if (playbackFor != null) controller.refreshCast()
+    }
     playbackFor?.let { opened ->
         // Per opening: a refusal said in the picker goes with the sheet.
         val speedControl = rememberSpeedControl()

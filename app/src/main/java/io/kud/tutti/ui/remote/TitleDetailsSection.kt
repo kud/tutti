@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
 import io.kud.tutti.platform.net.CastArtworkLoader
 import io.kud.tutti.platform.net.CinemetaClient
+import io.kud.tutti.platform.net.NonFreeGate
 import io.kud.tutti.protocol.cast.CastNowPlaying
 import io.kud.tutti.protocol.details.Cinemeta
 import io.kud.tutti.protocol.details.TitleDetails
@@ -45,8 +47,9 @@ import io.kud.tutti.protocol.privacy.NonFreeFeature
 @Composable
 internal fun TitleDetailsSection(cast: CastNowPlaying) {
     val request = Cinemeta.requestFor(cast) ?: return
-    val details by produceState(CinemetaClient.cached(request), request) {
-        value = CinemetaClient.load(request)
+    val allowed = NonFreeFeature.TITLE_DETAILS in NonFreeGate.allowed.collectAsState().value
+    val details by produceState(if (allowed) CinemetaClient.cached(request) else null, request, allowed) {
+        value = if (allowed) CinemetaClient.load(request) else null
     }
     val shown = details?.takeUnless { it.isEmpty } ?: return
     TitleDetailsBody(shown)
@@ -148,9 +151,10 @@ private fun factsLine(details: TitleDetails): String? =
 /** The poster at 2:3, 72 dp wide; decorative, since the title is read beside it. Absent until loaded. */
 @Composable
 private fun Poster(url: String) {
+    val allowed = NonFreeFeature.TITLE_DETAILS in NonFreeGate.allowed.collectAsState().value
     val widthPx = with(LocalDensity.current) { 72.dp.roundToPx() }
-    val art by produceState(CastArtworkLoader.cached(url, NonFreeFeature.TITLE_DETAILS), url, widthPx) {
-        value = CastArtworkLoader.load(url, widthPx, NonFreeFeature.TITLE_DETAILS)
+    val art by produceState(if (allowed) CastArtworkLoader.cached(url, NonFreeFeature.TITLE_DETAILS) else null, url, widthPx, allowed) {
+        value = if (allowed) CastArtworkLoader.load(url, widthPx, NonFreeFeature.TITLE_DETAILS) else null
     }
     val bitmap = art ?: return
     Image(

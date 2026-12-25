@@ -285,4 +285,51 @@ class CastWatcherTest {
         assertEquals(CastBackoff.MAX_MS, CastBackoff.delayFor(CastEnd.Closed("eof"), 40))
         assertEquals(CastBackoff.UNTRUSTED_MS, CastBackoff.delayFor(CastEnd.Untrusted(CastAuthFailure.BAD_SIGNATURE), 1))
     }
+
+    @Test
+    fun `refreshSoon wakes a non-untrusted backoff early`() = runTest {
+        val connector = FakeConnector(refuse = true)
+        val active = MutableStateFlow<String?>("192.168.0.20")
+        val (w, child) = watcher(connector, active) { _, _ -> error("not reached") }
+        runCurrent()
+        advanceTimeBy(CastBackoff.FIRST_MS + 1)
+        assertEquals(2, connector.hosts.size)
+
+        // Now in a 10 s backoff wait; refreshSoon wakes it at once.
+        connector.refuse = false
+        w.refreshSoon()
+        runCurrent()
+        assertEquals(3, connector.hosts.size)
+        child.cancel()
+    }
+
+    @Test
+    fun `refreshSoon never wakes an untrusted device backoff`() = runTest {
+        val connector = FakeConnector()
+        val active = MutableStateFlow<String?>("192.168.0.20")
+        val (w, child) = watcher(connector, active) { _, _ -> CastEnd.Untrusted(CastAuthFailure.UNTRUSTED_CHAIN) }
+        runCurrent()
+        assertEquals(1, connector.hosts.size)
+
+        w.refreshSoon(followUp = true)
+        advanceTimeBy(CastWatcher.FOLLOW_UP_MS + 1_000)
+        assertEquals(1, connector.hosts.size)
+        child.cancel()
+    }
+
+    @Test
+    fun `a foreground app change wakes a non-untrusted backoff`() = runTest {
+        val connector = FakeConnector(refuse = true)
+        val active = MutableStateFlow<String?>("192.168.0.20")
+        val context = MutableStateFlow(CastContext(foreground = "com.example.launcher"))
+        val (_, child) = watcher(connector, active, context) { _, _ -> error("not reached") }
+        runCurrent()
+        assertEquals(1, connector.hosts.size)
+
+        connector.refuse = false
+        context.value = CastContext(foreground = "com.example.nuvio")
+        runCurrent()
+        assertEquals(2, connector.hosts.size)
+        child.cancel()
+    }
 }

@@ -246,4 +246,69 @@ class CastStatusTest {
         ), 1_000).nowPlaying
         assertEquals(null, untyped?.metadataType)
     }
+
+    @Test fun `mediaApp prefers a non-idle app over an idle screen that also lists the media namespace`() {
+        val payload = json(
+            """{"type":"RECEIVER_STATUS","status":{"applications":[
+              {"appId":"BACKDROP","isIdleScreen":true,"transportId":"t-idle","sessionId":"s-idle","namespaces":[{"name":"urn:x-cast:com.google.cast.media"}]},
+              {"appId":"APP1","isIdleScreen":false,"transportId":"t-app","sessionId":"s-app","namespaces":[{"name":"urn:x-cast:com.google.cast.media"}]}
+            ]}}""",
+        )
+        assertEquals(CastApp("APP1", "t-app", "s-app"), CastStatusParser.mediaApp(payload))
+    }
+
+    @Test fun `a transient empty media status does not wipe cached metadata for the same session`() {
+        val reducer = CastStatusReducer()
+        val first = reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":9,"playerState":"PLAYING","currentTime":12,
+              "media":{"duration":1800,"metadata":{"metadataType":2,"title":"Sample Show","artist":"S1:E2","images":[{"url":"https://image.tmdb.org/t/p/w500/sample.jpg"}]}}}]}""",
+        ), 1_000).nowPlaying!!
+        assertEquals("Sample Show", first.title)
+
+        assertEquals(CastReport.Unknown, reducer.report(json("""{"type":"MEDIA_STATUS","status":[]}"""), 2_000))
+
+        val resumed = reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":9,"playerState":"PLAYING","currentTime":20}]}""",
+        ), 3_000).nowPlaying!!
+        assertEquals("Sample Show", resumed.title)
+        assertEquals("S1:E2", resumed.secondary)
+        assertEquals(1800.0, resumed.durationSec)
+        assertEquals("https://image.tmdb.org/t/p/w500/sample.jpg", resumed.imageUrl)
+        assertEquals(2, resumed.metadataType)
+    }
+
+    @Test fun `a metadata-only update keeps duration when omitted, clears it on null, and never leaks onto a new title`() {
+        val reducer = CastStatusReducer()
+        reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":10,"playerState":"PLAYING","currentTime":5,
+              "media":{"duration":900,"metadata":{"metadataType":2,"title":"Sample Title","artist":"Sample Artist","images":[{"url":"https://image.tmdb.org/t/p/w500/sample.jpg"}]}}}]}""",
+        ), 1_000)
+
+        // Same title, metadata-only update omitting duration: keeps previous duration and image.
+        val partial = reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":10,"playerState":"PLAYING","currentTime":15,
+              "media":{"metadata":{"title":"Sample Title"}}}]}""",
+        ), 2_000).nowPlaying!!
+        assertEquals(900.0, partial.durationSec)
+        assertEquals("Sample Artist", partial.secondary)
+        assertEquals("https://image.tmdb.org/t/p/w500/sample.jpg", partial.imageUrl)
+
+        // Explicit duration: null clears duration (live).
+        val live = reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":10,"playerState":"PLAYING","currentTime":25,
+              "media":{"duration":null,"metadata":{"title":"Sample Title"}}}]}""",
+        ), 3_000).nowPlaying!!
+        assertNull(live.durationSec)
+
+        // New title in the same mediaSessionId does not inherit old secondary, duration, image or metadataType.
+        val next = reducer.report(json(
+            """{"type":"MEDIA_STATUS","status":[{"mediaSessionId":10,"playerState":"PLAYING","currentTime":1,
+              "media":{"metadata":{"title":"Other Title"}}}]}""",
+        ), 4_000).nowPlaying!!
+        assertEquals("Other Title", next.title)
+        assertNull(next.secondary)
+        assertNull(next.durationSec)
+        assertNull(next.imageUrl)
+        assertNull(next.metadataType)
+    }
 }

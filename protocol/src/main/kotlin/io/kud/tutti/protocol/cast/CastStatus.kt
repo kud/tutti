@@ -191,15 +191,21 @@ object CastStatusParser {
 
     fun type(payload: JsonObject): String? = payload.string("type")
 
-    /** The first running application that offers the media namespace, from a RECEIVER_STATUS. */
+    /** The first non-idle running application that offers the media namespace (falling back to idle if none). */
     fun mediaApp(payload: JsonObject): CastApp? {
         val apps = (payload["status"] as? JsonObject)?.get("applications") as? JsonArray ?: return null
-        return apps.asSequence().mapNotNull { it as? JsonObject }.firstNotNullOfOrNull { app ->
+        val candidates = apps.asSequence().mapNotNull { it as? JsonObject }.mapNotNull { app ->
             val namespaces = (app["namespaces"] as? JsonArray)?.mapNotNull { (it as? JsonObject)?.string("name") }.orEmpty()
             val transport = app.string("transportId")
             val id = app.string("appId")
-            if (transport != null && id != null && CastNamespaces.MEDIA in namespaces) CastApp(id, transport, app.string("sessionId")) else null
-        }
+            if (transport != null && id != null && CastNamespaces.MEDIA in namespaces) {
+                val idle = (app["isIdleScreen"] as? JsonPrimitive)?.contentOrNull == "true"
+                CastApp(id, transport, app.string("sessionId")) to idle
+            } else {
+                null
+            }
+        }.toList()
+        return (candidates.firstOrNull { !it.second } ?: candidates.firstOrNull())?.first
     }
 
     internal fun mediaEntries(payload: JsonObject): List<JsonObject> =
@@ -261,7 +267,8 @@ class CastStatusReducer {
      */
     fun report(payload: JsonObject, nowMillis: Long): CastReport = with(CastStatusParser) {
         val entry = mediaEntries(payload).firstOrNull() ?: run {
-            media = null
+            // Keep [media] across a transient empty status: MediaShell often emits one empty frame
+            // during seeks or stream switches followed by a partial update on the same sessionId.
             lastReading = null
             lastHadTitle = false
             lastArtwork = null
@@ -289,14 +296,17 @@ class CastStatusReducer {
         // TvShowMediaMetadata, and dropping such an item as "no title" left the card bare.
         val ownTitle = field("title")
         val titleKey = if (ownTitle == null && field("seriesTitle") != null) "seriesTitle" else "title"
+        val incomingTitle = field(titleKey)
+        val sameTitle = previous != null && (incomingTitle == null || incomingTitle == previous.title)
+        val hasDurationKey = mediaObj != null && "duration" in mediaObj
         val snapshot = MediaSnapshot(
             mediaSessionId = sessionId,
-            title = field(titleKey) ?: previous?.title,
+            title = incomingTitle ?: previous?.title,
             secondary = (if (metadata == null) null else SECONDARY_KEYS.filter { key -> key != titleKey }.firstNotNullOfOrNull(::field))
-                ?: previous?.secondary,
-            duration = mediaObj?.number("duration")?.takeIf { it > 0 } ?: previous?.duration.takeIf { mediaObj == null },
-            imageUrl = CastArtwork.pick(metadata) ?: previous?.imageUrl,
-            metadataType = metadata?.int("metadataType") ?: previous?.metadataType,
+                ?: previous?.secondary.takeIf { sameTitle },
+            duration = mediaObj?.number("duration")?.takeIf { it > 0 } ?: previous?.duration.takeIf { !hasDurationKey && sameTitle },
+            imageUrl = CastArtwork.pick(metadata) ?: previous?.imageUrl.takeIf { sameTitle },
+            metadataType = metadata?.int("metadataType") ?: previous?.metadataType.takeIf { sameTitle },
         )
         media = snapshot
         lastHadTitle = snapshot.title != null

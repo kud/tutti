@@ -24,7 +24,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -150,14 +152,45 @@ class CastWatcher(
 
     @Volatile private var lastForeground: String? = null
 
-    /** Per host: no attempt before this time, and the ends in a row so far. */
-    private val holds = mutableMapOf<String, Pair<Long, Int>>()
+    private data class HostHold(val notBefore: Long, val failures: Int, val untrusted: Boolean)
+
+    /** Per host: no attempt before this time, the ends in a row so far, and whether auth failed. */
+    private val holds = mutableMapOf<String, HostHold>()
 
     /** Bumped by [networkChanged]: a backoff waiting on it ends, and an end it caused is not a failure. */
     private val network = MutableStateFlow(0)
 
+    /** Bumped by [refreshSoon]: wakes a non-untrusted backoff wait so a fresh stream is picked up at once. */
+    private val nudge = MutableStateFlow(0)
+    private var lastRefreshNudgeAt: Long? = null
+    private var followUpJob: Job? = null
+
     /** The socket under the running session, so a lost LAN network can end it now, not on its read timeout. */
     @Volatile private var liveConnection: CastConnection? = null
+
+    /**
+     * Nudges the running Cast session (or wakes a non-untrusted backoff) so a fresh stream or
+     * app switch is picked up at once instead of waiting for the 15 s refresh tick. Debounced
+     * over [REFRESH_DEBOUNCE_MS]; with [followUp], polls once more after [FOLLOW_UP_MS] so an
+     * app that takes a moment to register its media session after a press or launch is caught.
+     */
+    fun refreshSoon(followUp: Boolean = false) {
+        synchronized(lock) {
+            val now = clock()
+            val last = lastRefreshNudgeAt
+            if (last != null && now - last < REFRESH_DEBOUNCE_MS) return
+            lastRefreshNudgeAt = now
+            if (followUp) {
+                followUpJob?.cancel()
+                followUpJob = scope.launch {
+                    delay(FOLLOW_UP_MS)
+                    live?.refreshNow()
+                }
+            }
+        }
+        nudge.update { it + 1 }
+        live?.let { session -> scope.launch { session.refreshNow() } }
+    }
 
     /**
      * The LAN network the sockets ride came, went or changed (LanRoute). A session that ends
@@ -186,22 +219,38 @@ class CastWatcher(
             }
         }
         scope.launch {
+            var prevForeground: String? = null
             context.distinctUntilChanged().collect {
+                val changed = it.foreground != null && prevForeground != null && it.foreground != prevForeground
+                prevForeground = it.foreground
                 lastForeground = it.foreground
                 fold { onContext(it) }
+                if (changed && !it.standby) refreshSoon(followUp = true)
             }
         }
     }
 
     private suspend fun watch(host: String) {
         while (true) {
-            val (notBefore, held) = holds[host] ?: (0L to 0)
-            var failures = held
-            val wait = notBefore - clock()
+            val held = holds[host]
+            var failures = held?.failures ?: 0
+            val untrusted = held?.untrusted == true
+            val wait = (held?.notBefore ?: 0L) - clock()
             if (wait > 0) {
-                val seen = network.value
-                // A network change ends the wait: what failed on the old network proves nothing now.
-                if (withTimeoutOrNull(wait) { network.first { it != seen } } != null) failures = 0
+                val seenNetwork = network.value
+                val seenNudge = nudge.value
+                // A network change ends any wait; a user/app nudge ends a non-untrusted wait.
+                val woke = withTimeoutOrNull(wait) {
+                    if (untrusted) {
+                        network.first { it != seenNetwork }
+                    } else {
+                        merge(
+                            network.filter { it != seenNetwork },
+                            nudge.filter { it != seenNudge },
+                        ).first()
+                    }
+                }
+                if (woke != null) failures = 0
             }
             val epoch = network.value
             val started = clock()
@@ -249,13 +298,20 @@ class CastWatcher(
                 else -> failures + 1
             }
             val hold = if (networkEnded) 0L else CastBackoff.delayFor(end, count)
-            holds[host] = clock() + hold to count
+            holds[host] = HostHold(
+                notBefore = clock() + hold,
+                failures = count,
+                untrusted = end is CastEnd.Untrusted,
+            )
             log("cast ended: $end, next try in ${hold / 1000} s")
             event(CastLogLines.ended(end, hold))
         }
     }
 
     companion object {
+        internal const val REFRESH_DEBOUNCE_MS = 1_500L
+        internal const val FOLLOW_UP_MS = 2_500L
+
         /** The host to watch, or null: the remote in front, a TV host, the TV on. */
         fun target(inFront: Boolean, host: String?, tvOn: Boolean): String? = host?.takeIf { inFront && tvOn && it.isNotBlank() }
 
