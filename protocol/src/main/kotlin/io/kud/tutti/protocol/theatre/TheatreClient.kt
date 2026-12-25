@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.EOFException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -103,8 +105,13 @@ class TheatreClient(
         }
         if (verifyFirst) {
             val beforeHeard = heard
-            val answer = ask(TheatreFeature.POWER, verifyTimeoutMillis, waitForConnectedFlag = false)
-            if ((answer == null && heard == beforeHeard) || connection !== conn) {
+            val answer = ask(TheatreFeature.VOLUME, verifyTimeoutMillis, waitForConnectedFlag = false)
+            if (connection !== conn) {
+                wire.note("closed before answering")
+                disconnect()
+                throw EOFException("bar closed port ${TheatreFeature.PORT} before answering")
+            }
+            if (answer == null && heard == beforeHeard) {
                 wire.note("silent after ${verifyTimeoutMillis}ms, closing")
                 disconnect()
                 throw BarSilentException()
@@ -209,7 +216,7 @@ class TheatreClient(
         return features.filter { it in unanswered }
     }
 
-    /** One `get`, awaited: the result, or null on silence. */
+    /** One `get`, awaited: the result, or null on silence or a peer-side close. */
     private suspend fun ask(
         feature: TheatreFeature,
         timeoutMillis: Long,
@@ -221,10 +228,14 @@ class TheatreClient(
         return try {
             send(request, waitForConnectedFlag = waitForConnectedFlag, waitMillis = if (waitForConnectedFlag) pacing.answerMillis else timeoutMillis)
             when {
+                answer.isCancelled -> null
                 answer.isCompleted -> answer.await()
                 !waitForConnectedFlag -> null
                 else -> withTimeoutOrNull(timeoutMillis) { answer.await() }
             }
+        } catch (e: CancellationException) {
+            // Only swallow a peer-side cancel of [answer]; always propagate caller cancellation.
+            if (currentCoroutineContext().isActive) null else throw e
         } finally {
             probes.remove(request.id)
         }

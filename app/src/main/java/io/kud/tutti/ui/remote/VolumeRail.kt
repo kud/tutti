@@ -233,30 +233,8 @@ fun VolumeRail(
                         drawLine(capColor, Offset(10.dp.toPx(), y), Offset(size.width - 10.dp.toPx(), y), strokeWidth = width, pathEffect = dash)
                     }
                 }
-                .pointerInput(connected, canStep, haptics) {
-                    if (!connected && !canStep) return@pointerInput
-                    if (!connected) {
-                        val stepPx = with(density) { STEP_DRAG_DP.toPx() }
-                        var accum = 0f
-                        detectVerticalDragGestures(
-                            onDragStart = { accum = 0f },
-                            onDragEnd = { accum = 0f },
-                            onDragCancel = { accum = 0f },
-                            onVerticalDrag = { change, dy ->
-                                change.consume()
-                                accum -= dy
-                                while (accum >= stepPx) {
-                                    accum -= stepPx
-                                    step(+1)
-                                }
-                                while (accum <= -stepPx) {
-                                    accum += stepPx
-                                    step(-1)
-                                }
-                            },
-                        )
-                        return@pointerInput
-                    }
+                .pointerInput(connected, haptics) {
+                    if (!connected) return@pointerInput
                     var start = 0
                     var travelled = 0f
                     var asked = 0
@@ -411,7 +389,7 @@ fun VolumeRail(
                 label = stringResource(R.string.volume_up),
                 enabled = keysEnabled,
                 onPress = { step(+1) },
-                repeats = true,
+                repeats = connected,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = KEY_INSET),
             )
             RailKey(
@@ -576,6 +554,3 @@ internal fun wallFor(ceiling: Int?, guard: Int?, from: Int): Int {
 
 /** One full rail height covers 60 steps: precise without being slow. */
 private const val SENSITIVITY = 0.6f
-
-/** Drag distance per TV CEC volume step when the soundbar link is down. */
-private val STEP_DRAG_DP = 24.dp

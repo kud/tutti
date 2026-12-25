@@ -271,6 +271,7 @@ class TuttiController @Inject constructor(
     val pinMismatches: StateFlow<List<io.kud.tutti.protocol.net.PinMismatchEvent>> = pinMismatchList
 
     private val wakeEpoch = MutableStateFlow(0)
+    private val barRetryEpoch = MutableStateFlow(0)
     private fun signalWake() {
         wakeEpoch.update { it + 1 }
     }
@@ -914,11 +915,13 @@ class TuttiController @Inject constructor(
         try {
             while (scope.isActive) {
                 val attemptEpoch = wakeEpoch.value
+                val retryBefore = barRetryEpoch.value
                 // No local-network permission, no socket: say it and keep ticking slowly, so a
                 // grant comes back into the loop at once (onLanPermissionGranted wakes it).
                 if (lan.missing()) lanMissing.value = true
                 links.update { it.copy(bar = Link.CONNECTING) }
                 linkTimings.started(io.kud.tutti.protocol.diagnostic.TimedLink.BAR, SystemClock.elapsedRealtime())
+                var silent = false
                 val connected = try {
                     theatre.connect(bar.host, verifyFirst = true)
                     true
@@ -929,6 +932,7 @@ class TuttiController @Inject constructor(
                     linkNotes.update { it.copy(bar = failureDetail("soundbar: connect (TCP 33336)", outcome = "the local network permission is missing", error = e)) }
                     false
                 } catch (e: io.kud.tutti.protocol.theatre.BarSilentException) {
+                    silent = true
                     linkNotes.update {
                         it.copy(
                             bar = failureDetail(
@@ -983,10 +987,17 @@ class TuttiController @Inject constructor(
                         poll.cancel()
                     }
                     linkNotes.update { it.copy(bar = failureDetail("soundbar: session", outcome = "connected, then the bar closed the link or stopped answering")) }
-                } else {
+                } else if (!silent) {
                     failures++
                 }
                 links.update { it.copy(bar = Link.UNREACHABLE) }
+                if (silent) {
+                    // The bar's IP is right and port 33336 opened, so Rediscovery cannot help and
+                    // knocking on every foreground resume only adds churn: retry slowly or on manual ask.
+                    withTimeoutOrNull(SILENT_BAR_RETRY_MS) { barRetryEpoch.first { it != retryBefore } }
+                    wait = MIN_BACKOFF_MS
+                    continue
+                }
                 val now = SystemClock.elapsedRealtime()
                 if (Rediscovery.due(failures, barBrowsedAt, now)) {
                     barBrowsedAt = now
@@ -2758,7 +2769,13 @@ class TuttiController @Inject constructor(
     val barWire: List<String> get() = theatre.wire.lines()
 
     fun refreshBar() {
+        barRetryEpoch.update { it + 1 }
         scope.launch { theatre.refreshAll() }
+    }
+
+    /** Retries a silent soundbar TCP 33336 link immediately instead of waiting out [SILENT_BAR_RETRY_MS]. */
+    fun retryBar() {
+        barRetryEpoch.update { it + 1 }
     }
 
     /**
@@ -3898,6 +3915,7 @@ class TuttiController @Inject constructor(
         private const val MAX_MACRO_WAIT_MS = 30_000L
         private const val SECRET_ACK_TIMEOUT_MS = 12_000L
         private const val MAX_TV_VOLUME_STEPS = 5
+        private const val SILENT_BAR_RETRY_MS = 60_000L
 
         /** Keys that commonly start, pause, or switch playback: nudge Cast instead of waiting 15 s. */
         private val CAST_NUDGE_KEYS = setOf(
