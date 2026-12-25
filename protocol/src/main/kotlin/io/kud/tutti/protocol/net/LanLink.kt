@@ -34,7 +34,10 @@ data class NetView(val kinds: Set<NetKind>, val validated: Boolean) {
  * Handles are opaque (the platform's network handle) and devices are keyed by their address:
  * compared, never logged. Not thread-safe: the caller serialises calls.
  */
-class LanLink {
+class LanLink(
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val refusedTtlMs: Long = REFUSED_TTL_MS,
+) {
     /** What the caller does after an event: drop the links (and why), end reconnect backoffs, log a line. */
     data class Step(val drop: String? = null, val wake: Boolean = false, val log: String? = null) {
         companion object {
@@ -53,8 +56,8 @@ class LanLink {
     /** Per device address, the network its sockets ride now (null: unbound), for devices seen by [route]. */
     private val routes = LinkedHashMap<String, Long?>()
 
-    /** (device address, network) pairs that answered ENETUNREACH. */
-    private val refused = HashSet<Pair<String, Long>>()
+    /** (device address, network) pairs that answered ENETUNREACH, stamped with [clock] so transient faults expire. */
+    private val refused = HashMap<Pair<String, Long>, Long>()
 
     private var defaultHandle: Long? = null
     private var defaultView: NetView? = null
@@ -70,6 +73,7 @@ class LanLink {
      * rides while that one still covers it; logs only when the choice changes.
      */
     fun route(target: String): Route {
+        pruneRefused()
         val had = routes.containsKey(target)
         val before = routes[target]
         val choice = choose(target, before)
@@ -80,6 +84,7 @@ class LanLink {
 
     /** A LAN network is on offer (again), with what it reaches if already known. */
     fun lanAvailable(handle: Long, view: NetView, reach: LanReach = LanReach.UNKNOWN): Step {
+        pruneRefused()
         val known = offers[handle]
         if (known != null) {
             known.view = view
@@ -98,10 +103,16 @@ class LanLink {
 
     /** What a LAN network reaches changed (Android's LinkProperties): devices move off it if it no longer covers them. */
     fun lanReach(handle: Long, reach: LanReach): Step {
+        pruneRefused()
         val offer = offers[handle] ?: return Step.NONE
-        if (offer.reach == reach) return Step.NONE
+        val cleared = refused.keys.removeAll { it.second == handle }
+        if (offer.reach == reach) {
+            if (!cleared) return Step.NONE
+            val moved = reroute()
+            if (moved.suffix.isEmpty()) return Step(wake = moved.wake)
+            return Step(drop = moved.drop, wake = moved.wake, log = "network: lan ${offer.view.label} refreshed" + moved.suffix)
+        }
         offer.reach = reach
-        refused.removeAll { it.second == handle }
         val moved = reroute()
         if (moved.suffix.isEmpty()) return Step(wake = moved.wake)
         return Step(drop = moved.drop, wake = moved.wake, log = "network: lan ${offer.view.label} now ${reachLabel(reach)}" + moved.suffix)
@@ -110,7 +121,7 @@ class LanLink {
     /** A LAN network is gone: links riding it drop, and their devices move to another covering network or unbound. */
     fun lanLost(handle: Long): Step {
         val offer = offers.remove(handle) ?: return Step.NONE
-        refused.removeAll { it.second == handle }
+        refused.keys.removeAll { it.second == handle }
         val rode = routes.values.any { it == handle }
         val moved = reroute()
         if (!rode) return Step(log = "network: lan ${offer.view.label} lost, no device rode it" + moved.suffix)
@@ -132,15 +143,37 @@ class LanLink {
 
     /**
      * A bound socket to [target] on [handle] failed with ENETUNREACH: that network cannot reach
-     * the device whatever its addresses say. Passed over for it from now on; the caller retries unbound.
+     * the device whatever its addresses say. Passed over for it temporarily ([refusedTtlMs]); the
+     * caller retries unbound.
      */
     fun unreachable(target: String, handle: Long): Step {
-        if (!refused.add(target to handle)) return Step.NONE
+        pruneRefused()
+        val key = target to handle
+        if (key in refused) return Step.NONE
+        refused[key] = clock()
         val label = offers[handle]?.view?.label ?: "?"
         if (routes[target] != handle) return Step(log = "network: lan $label could not reach a device (network unreachable), passed over for it")
         val choice = choose(target, null)
         routes[target] = choice.handle
         return Step(log = "network: lan $label could not reach a device (network unreachable); " + choice.log.removePrefix("network: "))
+    }
+
+    /**
+     * Clears transient ENETUNREACH refusals (for [handle], or every network when null), e.g. on
+     * foreground return or when Android lifts a background network block, and re-routes devices.
+     */
+    fun clearRefused(handle: Long? = null): Step {
+        val cleared = if (handle == null) {
+            val had = refused.isNotEmpty()
+            refused.clear()
+            had
+        } else {
+            refused.keys.removeAll { it.second == handle }
+        }
+        if (!cleared) return Step.NONE
+        val moved = reroute()
+        if (moved.suffix.isEmpty()) return Step(wake = moved.wake)
+        return Step(drop = moved.drop, wake = moved.wake, log = "network: cleared transient refusal" + moved.suffix)
     }
 
     /**
@@ -166,6 +199,12 @@ class LanLink {
         defaultView = view
         if (was == null || was.validated == view.validated) return Step.NONE
         return Step(log = "network: default now ${view.label}")
+    }
+
+    private fun pruneRefused() {
+        if (refused.isEmpty()) return
+        val now = clock()
+        refused.entries.removeAll { (_, at) -> now - at >= refusedTtlMs || now < at }
     }
 
     private class Choice(val handle: Long?, val log: String)
@@ -237,9 +276,12 @@ class LanLink {
         else -> "several ${noun}s"
     }
 
-    private companion object {
+    companion object {
         /** The TV, the bar and a Cast device or two: more distinct addresses than this is churn. */
-        const val MAX_DEVICES = 8
+        private const val MAX_DEVICES = 8
+
+        /** How long an ENETUNREACH refusal lasts before Wi-Fi is retried on its own. */
+        const val REFUSED_TTL_MS = 60_000L
     }
 }
 

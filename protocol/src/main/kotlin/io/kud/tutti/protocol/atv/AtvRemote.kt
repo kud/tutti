@@ -63,6 +63,11 @@ class AtvRemote(
 
     private var voiceTimer: Job? = null
 
+    private val mutableConnected = MutableStateFlow(false)
+
+    /** True while a TLS transport is open and its read loop is running. */
+    val connected: StateFlow<Boolean> = mutableConnected.asStateFlow()
+
     @Volatile private var connection: TlsConnection? = null
 
     /** The certificate the TV presented on the open session, for diagnostics; null when closed. */
@@ -86,6 +91,7 @@ class AtvRemote(
         val conn = connector.connect(host, PORT, identity, serverPin)
         heardAt = clock()
         connection = conn
+        mutableConnected.value = true
         readJob = scope.launch {
             val decoder = FrameDecoder()
             try {
@@ -131,6 +137,7 @@ class AtvRemote(
                 conn.close()
                 if (connection === conn) {
                     connection = null
+                    mutableConnected.value = false
                     mutableState.update { it.copy(ready = false) }
                     mutableVoice.update { VoiceSession.disconnected(it, now()) }
                 }
@@ -154,6 +161,7 @@ class AtvRemote(
     fun disconnect() {
         val conn = connection
         connection = null
+        mutableConnected.value = false
         failure = null
         readJob?.cancel()
         debounceJob?.cancel()
@@ -388,6 +396,9 @@ class AtvRemote(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // A broken pipe / reset proves the link is dead now: drop immediately so tvRemoteLoop
+            // reconnects right away instead of sitting ONLINE until read timeout.
+            if (connection === conn) disconnect()
             false
         }
     }

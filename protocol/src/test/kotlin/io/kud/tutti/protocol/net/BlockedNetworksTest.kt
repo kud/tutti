@@ -21,8 +21,13 @@ class BlockedNetworksTest {
     fun `each network has its own flag, dropped when it is lost`() {
         val networks = BlockedNetworks()
         networks.changed(1, label, isBlocked = true)
+        assertEquals(true, networks.isBlocked(1))
+        assertEquals(false, networks.isBlocked(2))
+        assertEquals(true, networks.anyBlocked())
         assertNull(networks.changed(2, label, isBlocked = false))
         networks.lost(1)
+        assertEquals(false, networks.isBlocked(1))
+        assertEquals(false, networks.anyBlocked())
         assertNull(networks.changed(1, label, isBlocked = false))
     }
 }

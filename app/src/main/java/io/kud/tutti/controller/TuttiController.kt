@@ -92,6 +92,9 @@ import io.kud.tutti.protocol.theatre.BarProbe
 import io.kud.tutti.protocol.net.ClientIdentity
 import io.kud.tutti.protocol.diagnostic.ErrorClass
 import io.kud.tutti.protocol.diagnostic.FailureReport
+import io.kud.tutti.protocol.net.TvPowerDecision
+import io.kud.tutti.protocol.net.TvPowerGuard
+import io.kud.tutti.protocol.net.TvPowerGuardState
 import io.kud.tutti.protocol.net.WakeAttempt
 import io.kud.tutti.protocol.net.WakeOnLan
 import io.kud.tutti.protocol.scenes.AppProfile
@@ -142,9 +145,12 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.cancelAndJoin
@@ -171,7 +177,7 @@ import javax.net.ssl.SSLException
  *
  * Every action returns at once: the reducers update state before the network, so the UI
  * (and the caller's haptic) responds within a frame. Sessions run while at least one
- * holder has called [retain], and linger [LINGER_MS] after the last [release].
+ * holder has called [retain], and pause [PAUSE_DEBOUNCE_MS] after the last [release].
  *
  * Hooks for the widget, Quick Settings tile and media notification: inject this singleton,
  * call [retain]/[release] around their lifetime, read [state] and [events], and use
@@ -263,7 +269,28 @@ class TuttiController @Inject constructor(
     /** Recorded pin mismatches, newest first, for the developer-mode diagnostics (Technical details). */
     val pinMismatches: StateFlow<List<io.kud.tutti.protocol.net.PinMismatchEvent>> = pinMismatchList
 
-    private val wake = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val wakeEpoch = MutableStateFlow(0)
+    private fun signalWake() {
+        wakeEpoch.update { it + 1 }
+    }
+    private val restPollNudge = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val appInForeground = MutableStateFlow(false)
+    private val tvPowerLock = Mutex()
+    private val tvPowerGuard = MutableStateFlow(TvPowerGuardState())
+    private var wakeJob: Job? = null
+    @Volatile private var activeWake: Deferred<WakeAttempt.Cause?>? = null
+
+    /** Called by [io.kud.tutti.MainActivity] on start/stop so Cast and LAN recovery follow visibility. */
+    fun appForeground(inFront: Boolean) {
+        val was = appInForeground.value
+        appInForeground.value = inFront
+        if (inFront && !was) {
+            LanRoute.clearRefused()
+            signalWake()
+            castWatcher.networkChanged(dropped = false)
+        }
+    }
+
     /** Latest level to send; a Channel, not a StateFlow, so setting the level it already holds still sends it. */
     private val volumeTarget = Channel<Int>(Channel.CONFLATED)
     private val waking = MutableStateFlow(false)
@@ -415,9 +442,9 @@ class TuttiController @Inject constructor(
         connector = cast,
         scope = scope,
         active = CastWatcher.activeFrom(
-            inFront = combine(remoteFront, castKeep) { front, keep -> front || keep },
+            inFront = combine(remoteFront, appInForeground, castKeep) { front, fg, keep -> (front && fg) || keep },
             host = store.devices.map { it.tv?.host }.distinctUntilChanged(),
-            tvOn = state.map { it.powered == true }.distinctUntilChanged(),
+            tvOn = combine(state.map { it.powered }, castKeep) { powered, keep -> powered == true || (keep && powered != false) }.distinctUntilChanged(),
         ),
         clock = System::currentTimeMillis,
         log = { Log.i(TAG, it) },
@@ -692,20 +719,32 @@ class TuttiController @Inject constructor(
                 }
             }
         }
+        scope.launch {
+            // Confirm in-flight TV power transitions once either remote v2 or online IP control reports them.
+            combine(
+                atv.state.map { it.powered },
+                tv.map { it.power },
+                links.map { it.rest == Link.ONLINE },
+            ) { remotePowered, restPower, restOnline ->
+                tvPoweredFrom(remotePowered, restOnline, restPower)
+            }.distinctUntilChanged().collect { reported ->
+                tvPowerGuard.update { TvPowerGuard.observed(it, reported, SystemClock.elapsedRealtime()) }
+            }
+        }
         // Links ride the LAN network, not the default (LanRoute, LanLink): a default flip to
         // cellular when Wi-Fi briefly loses validation used to drop every link and send the
         // reconnects over cellular, where a private address times out until Wi-Fi is back.
         LanRoute.start(context) { step ->
             step.drop?.let { dropLinks(it) }
             castWatcher.networkChanged(dropped = step.drop != null)
-            if (step.wake) wake.tryEmit(Unit)
+            if (step.wake) signalWake()
         }
     }
 
     /**
      * A socket opened on a LAN network the phone has left is dead, but its read only says so after
      * its timeout (20 s for the TV, 75 s for the bar). Drop both now; their loops reconnect on
-     * the network the phone has, at once ([ReconnectPace]) or when [wake] ends their backoff.
+     * the network the phone has, at once ([ReconnectPace]) or when [signalWake] ends their backoff.
      * Cast closes its own ([CastWatcher.networkChanged]). Only [LanRoute] calls this: a change of
      * default network never does.
      */
@@ -714,6 +753,8 @@ class TuttiController @Inject constructor(
         AppLog.events.record(EventLog.Kind.CONNECTION, "links dropped: $why")
         atv.disconnect()
         theatre.disconnect()
+        braviaTransport?.evictPool()
+        restart.update { it + 1 }
     }
 
     // region lifecycle
@@ -730,6 +771,7 @@ class TuttiController @Inject constructor(
      * clear what the new one set.
      */
     fun retainSession(): Int {
+        LanRoute.clearRefused()
         val live = sessionsLive
         val current = synchronized(lock) {
             holders++
@@ -749,17 +791,19 @@ class TuttiController @Inject constructor(
         // meanwhile is dead even if it reads ready. Reconnect now, before the first key.
         val stale = atv.dropIfStale()
         if (stale) Log.i(TAG, "tv remote: stale session dropped on return")
+        val linkDown = links.value.tv != Link.ONLINE
         // A TV that was up when the app left, connected again: the remote's first frame back
         // already reads "Connecting" in the down dress, so there is one transition, up (TvLinkRule).
-        if (TvLinkRule.resumes(tvUpWhenLeft, live, stale)) {
+        if (TvLinkRule.resumes(tvUpWhenLeft, live, stale || (live && linkDown))) {
             tvUpWhenLeft = false
             tvDownSince = SystemClock.elapsedRealtime()
             // The stale session is gone: the raw link says so now, not when its loop next looks.
             // Shown first, then flagged: a link already back up clears the flag and wins.
-            links.update { it.copy(tv = if (stale) Link.CONNECTING else it.tv, tvShown = TvShown(Link.CONNECTING, resuming = true)) }
+            links.update { it.copy(tv = if (stale || linkDown) Link.CONNECTING else it.tv, tvShown = TvShown(Link.CONNECTING, resuming = true)) }
             tvResuming.value = true
         }
-        wake.tryEmit(Unit)
+        signalWake()
+        castWatcher.networkChanged(dropped = false)
         return current
     }
 
@@ -774,18 +818,21 @@ class TuttiController @Inject constructor(
             tvUpWhenLeft = links.value.tv == Link.ONLINE
             lingerJob?.cancel()
             lingerJob = scope.launch {
-                delay(LINGER_MS)
+                delay(PAUSE_DEBOUNCE_MS)
                 stopIfIdle()
             }
         }
     }
 
     private fun stopIfIdle() {
-        synchronized(lock) {
+        val stopped = synchronized(lock) {
             if (holders > 0) return
+            val active = sessionsJob != null
             sessionsJob?.cancel()
             sessionsJob = null
+            active
         }
+        if (stopped) braviaTransport?.evictPool()
     }
 
     private suspend fun runSessions(epoch: Int) {
@@ -807,7 +854,13 @@ class TuttiController @Inject constructor(
         if (ipCookie == null) ipCode.value = IpCodeStatus.NONE else if (ipCode.value == IpCodeStatus.NONE) ipCode.value = IpCodeStatus.SET
         // A learnt MAC is not a reason to drop and reopen every session.
         val hosts = store.devices.map { it.copy(tv = it.tv?.copy(mac = null)) }.distinctUntilChanged()
-        combine(hosts, restart) { devices, _ -> devices }.collectLatest { devices ->
+        combine(hosts, restart, LanRoute.blocked) { devices, _, blocked -> devices to blocked }.collectLatest { (devices, blocked) ->
+            if (blocked) {
+                atv.disconnect()
+                theatre.disconnect()
+                braviaTransport?.evictPool()
+                return@collectLatest
+            }
             coroutineScope {
                 launch { barLoop(devices.bar) }
                 launch { tvRemoteLoop(devices.tv) }
@@ -816,8 +869,9 @@ class TuttiController @Inject constructor(
         }
     }
 
-    private suspend fun backoff(millis: Long) {
-        withTimeoutOrNull(millis) { wake.first() }
+    private suspend fun backoff(millis: Long, sinceEpoch: Int): Boolean {
+        if (wakeEpoch.value != sinceEpoch) return true
+        return withTimeoutOrNull(millis) { wakeEpoch.first { it != sinceEpoch } } != null
     }
 
     /**
@@ -842,6 +896,7 @@ class TuttiController @Inject constructor(
         var failures = 0
         try {
             while (scope.isActive) {
+                val attemptEpoch = wakeEpoch.value
                 // No local-network permission, no socket: say it and keep ticking slowly, so a
                 // grant comes back into the loop at once (onLanPermissionGranted wakes it).
                 if (lan.missing()) lanMissing.value = true
@@ -909,8 +964,8 @@ class TuttiController @Inject constructor(
                     barBrowsedAt = now
                     lookForBar(bar)
                 }
-                backoff(wait)
-                wait = (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
+                val woken = backoff(wait, attemptEpoch)
+                wait = if (woken) MIN_BACKOFF_MS else (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
             }
         } finally {
             theatre.disconnect()
@@ -968,13 +1023,17 @@ class TuttiController @Inject constructor(
         var lasted: Long? = null
         try {
             while (scope.isActive) {
+                val attemptEpoch = wakeEpoch.value
                 var followed: io.kud.tutti.protocol.net.CertificatePin? = null
                 // Once the TV has refused our certificate twice, it keeps reading "pair again" between tries.
                 if (!HandshakeRule.needsPairing(handshakeFailures)) links.update { it.copy(tv = TvLinkRule.whileTrying(unreachable)) }
                 linkTimings.started(io.kud.tutti.protocol.diagnostic.TimedLink.REMOTE, SystemClock.elapsedRealtime())
                 val outcome = try {
                     atv.connect(device.host, identity, pin)
-                    if (withTimeoutOrNull(READY_TIMEOUT_MS) { atv.state.first { it.ready } } != null) {
+                    val settled = withTimeoutOrNull(READY_TIMEOUT_MS) {
+                        combine(atv.state, atv.connected) { s, c -> s.ready || !c }.first { it }
+                    }
+                    if (settled != null && atv.state.value.ready) {
                         Link.ONLINE
                     } else {
                         // TLS 1.3: a refused client certificate arrives as an alert on the first read,
@@ -1026,7 +1085,7 @@ class TuttiController @Inject constructor(
                     links.update { it.copy(tv = Link.NEEDS_PAIRING) }
                     if (!HandshakeRule.needsPairing(handshakeFailures)) return
                     // Refused certificates may be a TV still waking its TLS stack: keep trying, slowly.
-                    backoff(HandshakeRule.RETRY_MS)
+                    backoff(HandshakeRule.RETRY_MS, attemptEpoch)
                     continue
                 }
                 if (outcome == Link.ONLINE) {
@@ -1058,8 +1117,8 @@ class TuttiController @Inject constructor(
                 }
                 val pause = ReconnectPace.pause(lasted, wait)
                 if (pause > 0) {
-                    backoff(pause)
-                    wait = (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
+                    val woken = backoff(pause, attemptEpoch)
+                    wait = if (woken) MIN_BACKOFF_MS else (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
                 }
             }
         } finally {
@@ -1199,6 +1258,7 @@ class TuttiController @Inject constructor(
         try {
             restSession(client, device)
         } finally {
+            transport.evictPool()
             // A stopped session has no TV to talk to and no power reading to stand on.
             if (bravia === client) {
                 bravia = null
@@ -1214,11 +1274,13 @@ class TuttiController @Inject constructor(
         // Attempts in a row that found the TV out of reach (TvLinkRule.whileTrying).
         var unreachable = 0
         while (scope.isActive) {
+            val attemptEpoch = wakeEpoch.value
             if (psk == null && !keepCookieFresh(client)) {
                 // The TV refused the cookie, renewal included: only a new code helps, which restarts this loop.
                 links.update { it.copy(rest = Link.UNAUTHORIZED) }
+                tv.update { it.copy(power = PowerStatus.UNKNOWN) }
                 linkNotes.update { it.copy(rest = failureDetail("tv ip control: code cookie", outcome = "expired or refused, and not renewed")) }
-                backoff(MAX_BACKOFF_MS)
+                backoff(MAX_BACKOFF_MS, attemptEpoch)
                 continue
             }
             links.update { it.copy(rest = TvLinkRule.whileTrying(unreachable)) }
@@ -1249,6 +1311,7 @@ class TuttiController @Inject constructor(
                         awaitNextPoll(started)
                     }
                     links.update { it.copy(rest = Link.UNREACHABLE) }
+                    tv.update { it.copy(power = PowerStatus.UNKNOWN) }
                     linkNotes.update { it.copy(rest = failureDetail("tv ip control: poll", outcome = "answered, then stopped answering getPowerStatus")) }
                 }
                 is BraviaResult.Failure -> {
@@ -1265,13 +1328,14 @@ class TuttiController @Inject constructor(
                     // A permission revoked mid-session surfaces here as a transport error: own it.
                     if (link == Link.UNREACHABLE && lan.missing()) lanMissing.value = true
                     links.update { it.copy(rest = link) }
+                    tv.update { it.copy(power = PowerStatus.UNKNOWN) }
                     linkNotes.update { it.copy(rest = failureDetail("tv ip control: discover (HTTPS/HTTP + PSK)", outcome = "$link: ${found.error}")) }
                     // A wrong PSK will not fix itself: wait for a new one (restart) or a long while.
                     if (link == Link.UNAUTHORIZED || link == Link.NEEDS_PAIRING) wait = MAX_BACKOFF_MS
                 }
             }
-            backoff(wait)
-            wait = (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
+            val woken = backoff(wait, attemptEpoch)
+            wait = if (woken) MIN_BACKOFF_MS else (wait * 2).coerceAtMost(MAX_BACKOFF_MS)
         }
     }
 
@@ -1328,17 +1392,20 @@ class TuttiController @Inject constructor(
     private var tvWasActive = false
 
     /**
-     * Until the next poll: [TvPollRules.EVERY_MS] after [startedAt], or sooner once Remote v2 reports
-     * another foreground app ([TvPollRules.delayAfterChange]), so the input and the auto target follow.
+     * Until the next poll: [TvPollRules.EVERY_MS] after [startedAt], sooner once Remote v2 reports
+     * another foreground app ([TvPollRules.delayAfterChange]), or at once when nudged after a power command.
      */
     private suspend fun awaitNextPoll(startedAt: Long) {
         val remaining = startedAt + TvPollRules.EVERY_MS - SystemClock.elapsedRealtime()
         if (remaining <= 0) return
-        val changed = withTimeoutOrNull(remaining) {
-            val before = atv.state.value.currentApp
-            atv.state.first { it.currentApp != before }
-        } != null
-        if (changed) delay(TvPollRules.delayAfterChange(startedAt, SystemClock.elapsedRealtime()))
+        val before = atv.state.value.currentApp
+        val reason = withTimeoutOrNull(remaining) {
+            merge(
+                atv.state.map { it.currentApp }.drop(1).filter { it != before }.map { "app" },
+                restPollNudge.map { "nudge" },
+            ).first()
+        }
+        if (reason == "app") delay(TvPollRules.delayAfterChange(startedAt, SystemClock.elapsedRealtime()))
     }
 
     /** When the poll last read the input list (elapsedRealtime), for [TvPollRules.inputsDue]. */
@@ -1441,7 +1508,7 @@ class TuttiController @Inject constructor(
     // region state
 
     private fun build(s: Stored, l: Live, e: Extra, v: VolumeExtra): TuttiUiState {
-        val snapshot = snapshotOf(l.tv, l.remote, l.bar, v.target)
+        val snapshot = snapshotOf(l.tv, l.remote, l.bar, v.target, l.links.rest == Link.ONLINE)
         val active = e.activeSceneId
         val scenes = s.scenes.map { scene ->
             val run = e.progress[scene.id]
@@ -1460,11 +1527,7 @@ class TuttiController @Inject constructor(
         val wall = System.currentTimeMillis()
         val tonight = VolumeRules.tonightActive(s.prefs.tonightCap, wall)
         val cap = VolumeRules.cap(sceneCap, tonight, wall, MAX_VOLUME)
-        val tvPowered = l.remote.powered ?: when (l.tv.power) {
-            PowerStatus.ACTIVE -> true
-            PowerStatus.STANDBY -> false
-            PowerStatus.UNKNOWN -> null
-        }
+        val tvPowered = tvPoweredFrom(l.remote.powered, l.links.rest == Link.ONLINE, l.tv.power)
         // Live only: a bar that dropped has no power to report, whatever it said before.
         val barPowered = l.bar.liveOn(TheatreFeature.POWER)
         val powered = e.overrides.powered ?: when {
@@ -1504,12 +1567,14 @@ class TuttiController @Inject constructor(
         )
     }
 
-    private fun snapshotOf(tv: TvState, remote: io.kud.tutti.protocol.atv.RemoteState, bar: TheatreState, target: String?): DeviceSnapshot {
-        val tvPowered = remote.powered ?: when (tv.power) {
-            PowerStatus.ACTIVE -> true
-            PowerStatus.STANDBY -> false
-            PowerStatus.UNKNOWN -> null
-        }
+    private fun snapshotOf(
+        tv: TvState,
+        remote: io.kud.tutti.protocol.atv.RemoteState,
+        bar: TheatreState,
+        target: String?,
+        restOnline: Boolean,
+    ): DeviceSnapshot {
+        val tvPowered = tvPoweredFrom(remote.powered, restOnline, tv.power)
         return DeviceSnapshot.from(
             theatre = bar.takeIf { it.connected },
             tvInput = tv.input,
@@ -1522,7 +1587,7 @@ class TuttiController @Inject constructor(
         )
     }
 
-    private fun snapshot(): DeviceSnapshot = snapshotOf(tv.value, atv.state.value, theatre.state.value, remoteTarget.value)
+    private fun snapshot(): DeviceSnapshot = snapshotOf(tv.value, atv.state.value, theatre.state.value, remoteTarget.value, links.value.rest == Link.ONLINE)
 
     // endregion
 
@@ -1540,6 +1605,9 @@ class TuttiController @Inject constructor(
             }
         }
     }
+
+    /** Awaited single TV key for background automations ([io.kud.tutti.auto.AutoPlayback]). */
+    internal suspend fun sendKeyAwait(keyCode: Int): Boolean = keyOrder.withLock { sendTvKey(keyCode, long = false) }
 
     private val keyBacklog = KeyBacklog()
 
@@ -1559,13 +1627,17 @@ class TuttiController @Inject constructor(
         power(PowerTarget.TV, on = true)
         scope.launch {
             val on = withTimeoutOrNull(WAKE_KEY_MS) {
-                // On by the remote link's word, else REST's, and the remote link up to carry the key.
-                combine(atv.state, tv) { remote, rest -> remote.ready && (remote.powered ?: (rest.power == PowerStatus.ACTIVE)) == true }.first { it }
+                // On by the remote link's word, else online REST's, and the remote link up to carry the key.
+                combine(atv.state, tv, links) { remote, rest, link ->
+                    remote.ready && tvPoweredFrom(remote.powered, link.rest == Link.ONLINE, rest.power) == true
+                }.first { it }
             } != null
             if (mine != wakeKey.get()) return@launch
             if (!on) {
                 // Something answered, so no WakeFailed will say it: say the key never went.
-                if (atv.state.value.ready || tv.value.power == PowerStatus.ACTIVE) mutableEvents.tryEmit(TuttiEvent.KeyNotSent(KeyOutcome.EXPIRED))
+                if (atv.state.value.ready || (links.value.rest == Link.ONLINE && tv.value.power == PowerStatus.ACTIVE)) {
+                    mutableEvents.tryEmit(TuttiEvent.KeyNotSent(KeyOutcome.EXPIRED))
+                }
                 return@launch
             }
             // The screen is still coming up: a Home sent in the same instant can be lost.
@@ -1860,7 +1932,7 @@ class TuttiController @Inject constructor(
         val window = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         val on = withTimeoutOrNull(window) {
             combine(atv.state, tv, links) { remote, rest, link ->
-                val powered = (remote.powered ?: (rest.power == PowerStatus.ACTIVE)) == true
+                val powered = tvPoweredFrom(remote.powered, link.rest == Link.ONLINE, rest.power) == true
                 powered && (remote.ready || (bravia != null && link.rest == Link.ONLINE && !pskRefused))
             }.first { it }
         } != null
@@ -1889,12 +1961,15 @@ class TuttiController @Inject constructor(
     /**
      * Whether a launch can go now: the remote link ready, or IP control up with a uri the TV
      * listed. Else it is refused ([TvLinkRule.whileDown]), never held for the link (Erwann, 2026-11-07).
-     * With [wake], a TV asleep is woken first ([TvLinkRule.launchWakes]): one known in standby
-     * even while its links answer, since an app sent to it opens on a dark screen or not at all.
+     * With [wake], a TV asleep or mid-wake is awaited first ([TvLinkRule.launchWakes], [TvPowerGuard]):
+     * one known in standby even while its links answer, since an app sent to it opens on a dark
+     * screen or not at all, and one already turning on must wait for wake instead of firing early.
      */
     private fun launchReadiness(packageName: String, wake: Boolean): LaunchLink {
         val shown = links.value
         val powered = tvPoweredNow()
+        val turningOn = waking.value || TvPowerGuard.isTurningOn(tvPowerGuard.value, SystemClock.elapsedRealtime())
+        if (wake && turningOn && powered != true) return LaunchLink.ASLEEP
         val wakes = wake && TvLinkRule.launchWakes(state.value.devices.tv != null, powered, shown.tv, shown.tvShown)
         if (wakes && powered == false) return LaunchLink.ASLEEP
         if (atv.state.value.ready) return LaunchLink.READY
@@ -1986,7 +2061,7 @@ class TuttiController @Inject constructor(
         val cameUp = coroutineScope {
             val kick = launch {
                 while (isActive) {
-                    wake.tryEmit(Unit)
+                    signalWake()
                     delay(REST_KICK_MS)
                 }
             }
@@ -2165,12 +2240,7 @@ class TuttiController @Inject constructor(
      * to [uri]. True once the TV took the input.
      */
     suspend fun showOnTv(uri: String): Boolean {
-        val s = state.value
-        val powered = s.remote.powered ?: when (s.tv.power) {
-            PowerStatus.ACTIVE -> true
-            PowerStatus.STANDBY -> false
-            PowerStatus.UNKNOWN -> null
-        }
+        val powered = tvPoweredNow()
         if (powered != true) actuator.perform(SceneStep.WakeUp)
         val ok = actuator.perform(SceneStep.TvInput(uri))
         if (ok) tv.update { it.copy(input = uri) } else actionFailed("show computer on the tv: $uri", outcomeOf(null))
@@ -2210,19 +2280,21 @@ class TuttiController @Inject constructor(
         startPower(target, on)
     }
 
-    /** The TV's power as the remote shows it: the remote link's word, else IP control's; null when neither knows. */
+    /** The TV's power as the remote shows it: the remote link's word, else online IP control's; null when neither knows. */
     private fun tvPoweredNow(): Boolean? {
         val s = state.value
-        return s.remote.powered ?: when (s.tv.power) {
-            PowerStatus.ACTIVE -> true
-            PowerStatus.STANDBY -> false
-            PowerStatus.UNKNOWN -> null
-        }
+        return tvPoweredFrom(s.remote.powered, s.links.rest == Link.ONLINE, s.tv.power)
     }
 
-    /** [power], returning the wake when one started: it ends with the failure it reported, or null. */
+    /** [power], returning the wake when one started or is already in flight: it ends with the failure it reported, or null. */
     private fun startPower(target: PowerTarget, on: Boolean): Deferred<WakeAttempt.Cause?>? {
-        if (waking.value) return null
+        if (waking.value) {
+            if (on) return activeWake
+            wakeJob?.cancel()
+            wakeJob = null
+            activeWake = null
+            waking.value = false
+        }
         val current = state.value
         val tvDevice = current.devices.tv
         val plan = powerPlan(
@@ -2234,24 +2306,68 @@ class TuttiController @Inject constructor(
             barReachable = current.devices.bar != null && theatre.state.value.connected,
         )
         plan.overridePowered?.let { powered -> setOverride { it.copy(powered = powered) } }
-        if (plan.sendTv) scope.launch { tvPower(on) }
+        if (plan.sendTv) scope.launch { sendTvPower(on) }
         if (plan.sendBar) scope.launch { theatre.setToggle(TheatreFeature.POWER, on) }
         if (!plan.waking) return null
         waking.value = true
         // A plain launch, so a crash still reaches the scope's handler; the deferred only carries the outcome.
         val outcome = CompletableDeferred<WakeAttempt.Cause?>()
-        scope.launch {
+        activeWake = outcome
+        val job = scope.launch {
+            retain()
             try {
                 outcome.complete(wakeAndPower(tvDevice?.takeIf { plan.wakeTv }, plan.wakeBar))
             } finally {
-                waking.value = false
+                release()
+                if (activeWake === outcome) {
+                    activeWake = null
+                    waking.value = false
+                }
                 outcome.complete(null)
             }
         }
+        wakeJob = job
         return outcome
     }
 
-    private fun tvReachable(): Boolean = atv.state.value.ready || (bravia != null && links.value.rest == Link.ONLINE)
+    /**
+     * Switches [target] off and awaits delivery on each configured, reachable device (up to
+     * [timeoutMs]), for background callers ([io.kud.tutti.sleep.SleepTimerService], quick controls)
+     * that must not release their session hold before the command leaves the socket.
+     */
+    internal suspend fun powerOffAndAwait(target: PowerTarget, timeoutMs: Long = 5_000L): Boolean {
+        if (waking.value) {
+            wakeJob?.cancel()
+            wakeJob = null
+            activeWake = null
+            waking.value = false
+        }
+        val current = state.value
+        val plan = powerPlan(
+            target = target,
+            on = false,
+            tvConfigured = current.devices.tv != null,
+            tvReachable = current.devices.tv != null && tvReachable(),
+            barConfigured = current.devices.bar != null,
+            barReachable = current.devices.bar != null && theatre.state.value.connected,
+        )
+        plan.overridePowered?.let { powered -> setOverride { it.copy(powered = powered) } }
+        if (!plan.sendTv && !plan.sendBar) return false
+        return withTimeoutOrNull(timeoutMs) {
+            coroutineScope {
+                val tvResult = if (plan.sendTv) async { sendTvPower(false) } else null
+                val barResult = if (plan.sendBar) async {
+                    theatre.setToggle(TheatreFeature.POWER, false)
+                    true
+                } else null
+                val tvOk = tvResult?.await() ?: true
+                val barOk = barResult?.await() ?: true
+                tvOk && barOk
+            }
+        } ?: false
+    }
+
+    private fun tvReachable(): Boolean = atv.state.value.ready || (bravia != null && links.value.rest == Link.ONLINE && !pskRefused)
 
     private suspend fun wakeAndPower(tvDevice: TvDevice?, bar: Boolean): WakeAttempt.Cause? {
         val mac = tvDevice?.mac
@@ -2260,7 +2376,7 @@ class TuttiController @Inject constructor(
             val kick = launch {
                 // The sessions may sit in backoff for up to MAX_BACKOFF_MS: retry now, and again while waiting.
                 while (isActive) {
-                    wake.tryEmit(Unit)
+                    signalWake()
                     delay(WAKE_RETRY_MS)
                 }
             }
@@ -2316,24 +2432,51 @@ class TuttiController @Inject constructor(
     /**
      * The TV just came back: it states its power right after the handshake, so wait for that
      * rather than send a blind Power key. If it never says and a magic packet went out, the
-     * packet already switched it on, and a blind toggle would switch it off again.
+     * packet already switched it on, and a blind toggle would switch it off again: arm
+     * [TvPowerGuard] so an app tap right after still waits for the wake instead of toggling off.
      */
     private suspend fun tvPowerAfterWake(packetsSent: Boolean): Boolean {
         val known = withTimeoutOrNull(POWER_KNOWN_MS) {
-            combine(atv.state, links) { remote, link -> remote.powered != null || link.rest == Link.ONLINE }.first { it }
+            combine(atv.state, links) { remote, link -> remote.powered != null || (link.rest == Link.ONLINE && !pskRefused) }.first { it }
         } != null
-        if (!known && packetsSent) return true
-        return tvPower(true)
+        if (!known && packetsSent) {
+            tvPowerGuard.update { TvPowerGuard.arm(it, wantOn = true, nowMs = SystemClock.elapsedRealtime()) }
+            return true
+        }
+        return sendTvPower(true)
     }
 
-    private suspend fun tvPower(on: Boolean): Boolean {
-        val remote = atv.state.value
-        if (remote.ready && remote.powered != null) {
-            return if (remote.powered != on) atv.sendKey(V2Key.POWER) else true
+    /**
+     * Serialised, idempotent TV power command guarded by [TvPowerGuard].
+     * Prefers BRAVIA IP control's explicit `setPower(on)` when online and authorised (never a
+     * blind toggle), falling back to Remote v2's `KEYCODE_POWER` only when needed.
+     */
+    private suspend fun sendTvPower(on: Boolean): Boolean = tvPowerLock.withLock {
+        val now = SystemClock.elapsedRealtime()
+        val reported = tvPoweredNow()
+        val step = TvPowerGuard.request(tvPowerGuard.value, wantOn = on, reported = reported, nowMs = now)
+        tvPowerGuard.value = step.state
+        if (step.decision == TvPowerDecision.SUPPRESS) return@withLock true
+        val sent = performTvPower(on)
+        if (sent) {
+            restPollNudge.tryEmit(Unit)
+        } else {
+            tvPowerGuard.update { TvPowerGuard.sendFailed(it, failedWantOn = on, attemptSinceMs = now) }
         }
+        sent
+    }
+
+    private suspend fun performTvPower(on: Boolean): Boolean {
         val client = bravia
-        if (client != null && links.value.rest == Link.ONLINE) return client.setPower(on) is BraviaResult.Ok
-        return if (remote.ready) atv.sendKey(V2Key.POWER) else false
+        if (client != null && links.value.rest == Link.ONLINE && !pskRefused) {
+            val result = client.setPower(on)
+            judgePsk(result)
+            if (result is BraviaResult.Ok) return true
+        }
+        val remote = atv.state.value
+        if (!remote.ready) return false
+        if (remote.powered == on) return true
+        return atv.sendKey(V2Key.POWER)
     }
 
     /** The last level the bar reported or was asked for, so the rail keeps it (see [volumeShown]). */
@@ -2766,7 +2909,7 @@ class TuttiController @Inject constructor(
     private inner class SceneActuatorImpl : SceneActuator {
         override suspend fun perform(step: SceneStep): Boolean = when (step) {
             SceneStep.WakeUp -> {
-                tvPower(true)
+                sendTvPower(true)
                 theatre.setToggle(TheatreFeature.POWER, true)
                 delay(WAKE_SETTLE_MS)
                 true
@@ -2838,6 +2981,8 @@ class TuttiController @Inject constructor(
             // is: the key alone would be dropped (no buffer), and waking it is the one thing that helps.
             is DockAction.Key -> if (wakesInstead(action.keyCode, action.long, atv.state.value.ready)) {
                 startPower(PowerTarget.TV, on = true)
+            } else if (action.keyCode == V2Key.POWER && !action.long) {
+                power()
             } else {
                 sendTvKey(action.keyCode, action.long)
             }
@@ -3219,6 +3364,11 @@ class TuttiController @Inject constructor(
 
     /** "Oublier l'appareil" for the TV: wipes the PSK, both pins and the client identity. */
     fun forgetTv() {
+        wakeJob?.cancel()
+        wakeJob = null
+        activeWake = null
+        waking.value = false
+        tvPowerGuard.value = TvPowerGuardState()
         scope.launch {
             atv.disconnect()
             secure.forgetTv()
@@ -3659,12 +3809,13 @@ class TuttiController @Inject constructor(
         private const val TAG = "tutti"
         const val MAX_VOLUME = 100
         /**
-         * How long the sessions outlive the last [release]: an idle TLS socket the TV pings every
-         * ~5 s, a REST poll every 10 s and a bar poll every 20 s, cheap on Wi-Fi, so a glance at
-         * another app comes back to a live link. Where Android freezes a cached app, the session
-         * goes stale meanwhile and the return is a resume (TvLinkRule).
+         * Brief debounce after the last [release] before pausing all LAN sessions (Honest Pause):
+         * absorbs activity recreation (rotation, theme change) without dropping sockets, while
+         * closing background sockets cleanly instead of lingering into Android's background firewall
+         * or OEM Doze freezes. Background work (sleep timer, auto-pause, quick controls, active
+         * wake) holds its own [retain] lease for as long as it runs.
          */
-        private const val LINGER_MS = 5 * 60_000L
+        private const val PAUSE_DEBOUNCE_MS = 2_000L
         private const val MIN_BACKOFF_MS = 1_000L
         private const val MAX_BACKOFF_MS = 30_000L
 

@@ -20,4 +20,10 @@ class BlockedNetworks {
     fun lost(handle: Long) {
         blocked.remove(handle)
     }
+
+    /** True when the system currently blocks [handle] for this app. */
+    fun isBlocked(handle: Long): Boolean = handle in blocked
+
+    /** True when at least one LAN network is currently blocked for this app. */
+    fun anyBlocked(): Boolean = blocked.isNotEmpty()
 }

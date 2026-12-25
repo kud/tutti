@@ -25,6 +25,9 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
 import javax.net.SocketFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * The network each LAN socket rides: a Wi-Fi or Ethernet network whose subnets or routes cover the
@@ -43,8 +46,13 @@ object LanRoute {
     private val link = LanLink()
     /** LAN networks on offer by handle, guarded by [link]. */
     private val networks = HashMap<Long, Network>()
-    /** Which of them the system blocks for this app, for the event log only; guarded by [link]. */
+    /** Which of them the system blocks for this app; guarded by [link]. */
     private val blockedNetworks = BlockedNetworks()
+    private val mutableBlocked = MutableStateFlow(false)
+
+    /** True while the system blocks a LAN network for this app (background firewall, data saver). */
+    val blocked: StateFlow<Boolean> = mutableBlocked.asStateFlow()
+
     @Volatile private var started = false
     @Volatile private var onStep: (LanLink.Step) -> Unit = {}
 
@@ -83,7 +91,15 @@ object LanRoute {
 
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
                 val label = viewOf(connectivity.getNetworkCapabilities(network))?.label ?: "network"
-                synchronized(link) { record(blockedNetworks.changed(network.networkHandle, label, blocked)) }
+                synchronized(link) {
+                    val line = blockedNetworks.changed(network.networkHandle, label, blocked)
+                    record(line)
+                    mutableBlocked.value = blockedNetworks.anyBlocked()
+                    if (!blocked && line != null) {
+                        val step = link.clearRefused(network.networkHandle)
+                        follow(if (step.wake) step else step.copy(wake = true))
+                    }
+                }
             }
 
             override fun onLost(network: Network) {
@@ -91,6 +107,7 @@ object LanRoute {
                     val step = link.lanLost(network.networkHandle)
                     networks.remove(network.networkHandle)
                     blockedNetworks.lost(network.networkHandle)
+                    mutableBlocked.value = blockedNetworks.anyBlocked()
                     follow(step)
                 }
             }
@@ -172,12 +189,21 @@ object LanRoute {
     /**
      * A socket to [host] bound by [bind] failed with ENETUNREACH: its network cannot reach the
      * device, so it is passed over for it ([LanLink.unreachable]) and the next socket goes unbound
-     * or on another covering network.
+     * or on another covering network. Ignored when Android itself is blocking the network for this
+     * app: that is a process block, not a broken LAN route.
      */
     fun unreachable(host: String) {
         synchronized(link) {
             val handle = link.routeOf(host) ?: return
+            if (blockedNetworks.isBlocked(handle)) return
             follow(link.unreachable(host, handle))
+        }
+    }
+
+    /** Clears transient ENETUNREACH refusals when the app returns to the foreground. */
+    fun clearRefused() {
+        synchronized(link) {
+            follow(link.clearRefused())
         }
     }
 

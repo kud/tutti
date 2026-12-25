@@ -72,4 +72,18 @@ class SleepTimerPlanTest {
         assertEquals(false, needsExactUpgrade(inexact.copy(exact = true), exactAllowed = true))
         assertEquals(false, needsExactUpgrade(null, exactAllowed = true))
     }
+
+    @Test
+    fun switchOffWaitsForLoadedEpochAndEveryConfiguredDevice() {
+        // Cold start before DataStore loaded or stale epoch from stopped sessions: not ready.
+        assertEquals(false, sleepLinksReady(loaded = false, epochMatches = true, hasTv = true, tvOnline = true, restOnline = true, hasBar = true, barOnline = true))
+        assertEquals(false, sleepLinksReady(loaded = true, epochMatches = false, hasTv = true, tvOnline = true, restOnline = true, hasBar = true, barOnline = true))
+        // Bar connected first while TV is still handshaking: must wait for TV too.
+        assertEquals(false, sleepLinksReady(loaded = true, epochMatches = true, hasTv = true, tvOnline = false, restOnline = false, hasBar = true, barOnline = true))
+        // TV ready via REST + bar ready: ready.
+        assertEquals(true, sleepLinksReady(loaded = true, epochMatches = true, hasTv = true, tvOnline = false, restOnline = true, hasBar = true, barOnline = true))
+        // Single-device setups work with just their own device.
+        assertEquals(true, sleepLinksReady(loaded = true, epochMatches = true, hasTv = true, tvOnline = true, restOnline = false, hasBar = false, barOnline = false))
+        assertEquals(true, sleepLinksReady(loaded = true, epochMatches = true, hasTv = false, tvOnline = false, restOnline = false, hasBar = true, barOnline = true))
+    }
 }

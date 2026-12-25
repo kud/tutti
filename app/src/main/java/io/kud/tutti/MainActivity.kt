@@ -206,6 +206,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        controller.appForeground(true)
         controller.retain()
         // A grant made outside the app's own dialog (the system Settings page, or Bluetooth's
         // NEARBY_DEVICES group carrying it) arrives while there is no launcher callback to see it.
@@ -220,6 +221,7 @@ class MainActivity : ComponentActivity() {
         // The HID role is never held in the background.
         target.appForeground(false)
         sync.flush()
+        controller.appForeground(false)
         controller.release()
         super.onStop()
     }

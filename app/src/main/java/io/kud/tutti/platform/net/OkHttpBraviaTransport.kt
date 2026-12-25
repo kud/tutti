@@ -77,7 +77,7 @@ class OkHttpBraviaTransport internal constructor(
         private set
     private val trust = PinningTrustManager(initialPin) { observedKeyPin = PublicKeyPin.of(it) }
 
-    private val client: OkHttpClient by lazy {
+    private val clientDelegate = lazy {
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(trust), SecureRandom())
         OkHttpClient.Builder()
@@ -103,6 +103,12 @@ class OkHttpBraviaTransport internal constructor(
             .followSslRedirects(false)
             .eventListener(AttemptListener)
             .build()
+    }
+    private val client: OkHttpClient by clientDelegate
+
+    /** Closes idle pooled sockets (e.g. when the LAN network changes or links pause). */
+    fun evictPool() {
+        if (clientDelegate.isInitialized()) client.connectionPool.evictAll()
     }
 
     override val scheme: String? get() = if (useHttp) "http" else if (observedKeyPin != null || trust.expected != null) "https" else null
@@ -281,11 +287,14 @@ class OkHttpBraviaTransport internal constructor(
         return try {
             executeOnce(request, attempt, read)
         } catch (e: IOException) {
-            if (attempt.freshConnection || e is InterruptedIOException || e is SSLException) throw e
+            if (attempt.freshConnection || e is InterruptedIOException || isPinMismatch(e)) throw e
             client.connectionPool.evictAll()
             executeOnce(request, Attempt().also(onAttempt), read)
         }
     }
+
+    private fun isPinMismatch(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(8).any { it is PinMismatchException }
 
     private fun <T> executeOnce(request: Request.Builder, attempt: Attempt, read: (Response) -> T): T =
         client.newCall(request.tag(Attempt::class.java, attempt).build()).execute().use(read)

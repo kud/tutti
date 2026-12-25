@@ -85,3 +85,22 @@ fun gentleOffRow(hasDevice: Boolean, powered: Boolean?, running: SleepTimerState
  */
 fun needsExactUpgrade(timer: SleepTimerState?, exactAllowed: Boolean): Boolean =
     timer != null && !timer.exact && exactAllowed
+
+/**
+ * Whether every configured device has an online link from this session's epoch, so [SleepTimerService]
+ * switches off both the TV and the bar rather than firing as soon as the faster link connects.
+ */
+internal fun sleepLinksReady(
+    loaded: Boolean,
+    epochMatches: Boolean,
+    hasTv: Boolean,
+    tvOnline: Boolean,
+    restOnline: Boolean,
+    hasBar: Boolean,
+    barOnline: Boolean,
+): Boolean {
+    if (!loaded || !epochMatches) return false
+    val tvReady = !hasTv || tvOnline || restOnline
+    val barReady = !hasBar || barOnline
+    return tvReady && barReady
+}

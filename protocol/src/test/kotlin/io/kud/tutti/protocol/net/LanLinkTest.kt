@@ -245,4 +245,34 @@ class LanLinkTest {
         assertTrue(PollMisses.unreachable(misses))
         assertEquals(0, PollMisses.next(misses, answered = true))
     }
+
+    @Test
+    fun `transient network unreachable expires after ttl and restores wifi binding`() {
+        var now = 1_000L
+        val link = LanLink(clock = { now }, refusedTtlMs = 60_000L)
+        link.lanAvailable(1, wifi, homeReach)
+        assertEquals(1L, link.route(tv).handle)
+        link.unreachable(tv, 1)
+        assertNull(link.route(tv).handle)
+
+        now += 59_999L
+        assertNull(link.route(tv).handle)
+
+        now += 1L
+        assertEquals(1L, link.route(tv).handle)
+    }
+
+    @Test
+    fun `clearRefused restores wifi binding immediately and wakes loops`() {
+        val link = LanLink()
+        link.lanAvailable(1, wifi, homeReach)
+        assertEquals(1L, link.route(tv).handle)
+        link.unreachable(tv, 1)
+        assertNull(link.route(tv).handle)
+
+        val step = link.clearRefused()
+        assertTrue(step.wake)
+        assertEquals(1L, link.routeOf(tv))
+        assertEquals(LanLink.Step.NONE, link.clearRefused())
+    }
 }
