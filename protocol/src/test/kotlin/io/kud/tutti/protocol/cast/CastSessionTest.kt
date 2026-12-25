@@ -268,6 +268,8 @@ class CastSessionTest {
 
         assertEquals(
             listOf(
+                "device auth verified",
+                "receiver apps: APP1(media)",
                 "media app APP1 in front",
                 "PAUSED, title yes, position yes, duration yes, images yes, first image allowed yes, answer, same session: playing",
                 "media status empty: unknown",
