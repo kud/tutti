@@ -116,6 +116,9 @@ class TheatreClient(
                 disconnect()
                 throw BarSilentException()
             }
+            if (answer == null) {
+                ask(TheatreFeature.VOLUME, verifyTimeoutMillis, waitForConnectedFlag = false)
+            }
         }
         dispatch(TheatreEvent.Connected(true))
         // Paced, so it takes seconds: the caller learns it is connected before it ends.

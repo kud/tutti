@@ -272,6 +272,9 @@ class TuttiController @Inject constructor(
 
     private val wakeEpoch = MutableStateFlow(0)
     private val barRetryEpoch = MutableStateFlow(0)
+    /** Host and monotonic deadline for a silent bar (TCP 33336 open, 0 bytes): survives stopIfIdle/restart. */
+    @Volatile private var barSilentHost: String? = null
+    @Volatile private var barSilentUntilMs: Long = 0L
     private fun signalWake() {
         wakeEpoch.update { it + 1 }
     }
@@ -912,10 +915,20 @@ class TuttiController @Inject constructor(
         }
         var wait = MIN_BACKOFF_MS
         var failures = 0
+        if (barSilentHost != null && barSilentHost != bar.host) {
+            barSilentHost = null
+            barSilentUntilMs = 0L
+        }
         try {
             while (scope.isActive) {
-                val attemptEpoch = wakeEpoch.value
                 val retryBefore = barRetryEpoch.value
+                val silentWait = if (barSilentHost == bar.host) barSilentUntilMs - SystemClock.elapsedRealtime() else 0L
+                if (silentWait > 0L) {
+                    links.update { it.copy(bar = Link.UNREACHABLE) }
+                    withTimeoutOrNull(silentWait) { barRetryEpoch.first { it != retryBefore } }
+                    continue
+                }
+                val attemptEpoch = wakeEpoch.value
                 // No local-network permission, no socket: say it and keep ticking slowly, so a
                 // grant comes back into the loop at once (onLanPermissionGranted wakes it).
                 if (lan.missing()) lanMissing.value = true
@@ -933,6 +946,8 @@ class TuttiController @Inject constructor(
                     false
                 } catch (e: io.kud.tutti.protocol.theatre.BarSilentException) {
                     silent = true
+                    barSilentHost = bar.host
+                    barSilentUntilMs = SystemClock.elapsedRealtime() + SILENT_BAR_RETRY_MS
                     linkNotes.update {
                         it.copy(
                             bar = failureDetail(
@@ -948,6 +963,8 @@ class TuttiController @Inject constructor(
                     false
                 }
                 if (connected) {
+                    barSilentHost = null
+                    barSilentUntilMs = 0L
                     linkTimings.ready(io.kud.tutti.protocol.diagnostic.TimedLink.BAR, SystemClock.elapsedRealtime())
                     links.update { it.copy(bar = Link.ONLINE) }
                     linkNotes.update { it.copy(bar = null) }
@@ -993,8 +1010,8 @@ class TuttiController @Inject constructor(
                 links.update { it.copy(bar = Link.UNREACHABLE) }
                 if (silent) {
                     // The bar's IP is right and port 33336 opened, so Rediscovery cannot help and
-                    // knocking on every foreground resume only adds churn: retry slowly or on manual ask.
-                    withTimeoutOrNull(SILENT_BAR_RETRY_MS) { barRetryEpoch.first { it != retryBefore } }
+                    // knocking on every foreground resume only adds churn: top of loop waits out
+                    // [barSilentUntilMs] (surviving stopIfIdle/restart) unless retryBar() clears it.
                     wait = MIN_BACKOFF_MS
                     continue
                 }
@@ -2415,6 +2432,8 @@ class TuttiController @Inject constructor(
     private suspend fun wakeAndPower(tvDevice: TvDevice?, bar: Boolean): WakeAttempt.Cause? {
         val mac = tvDevice?.mac
         val sent = AtomicInteger(0)
+        // An explicit Power on is a manual ask: let a silent bar try once immediately (not on every 1.5 s kick).
+        if (bar) retryBar()
         val (tvReach, barReach) = coroutineScope {
             val kick = launch {
                 // The sessions may sit in backoff for up to MAX_BACKOFF_MS: retry now, and again while waiting.
@@ -2769,12 +2788,14 @@ class TuttiController @Inject constructor(
     val barWire: List<String> get() = theatre.wire.lines()
 
     fun refreshBar() {
-        barRetryEpoch.update { it + 1 }
+        retryBar()
         scope.launch { theatre.refreshAll() }
     }
 
     /** Retries a silent soundbar TCP 33336 link immediately instead of waiting out [SILENT_BAR_RETRY_MS]. */
     fun retryBar() {
+        barSilentHost = null
+        barSilentUntilMs = 0L
         barRetryEpoch.update { it + 1 }
     }
 
