@@ -110,7 +110,10 @@
     <string name="target_announce">Controlling %1$s</string>
     <string name="target_link_lan">Over the network</string>
     <string name="target_link_bluetooth">Over Bluetooth</string>
+    <string name="target_link_connecting">Connecting…</string>
     <string name="target_link_none">Not connected</string>
+    <string name="target_tv_bluetooth_idle">Bluetooth · keyboard &amp; mouse</string>
+    <string name="target_disconnect">Disconnect</string>
     <string name="link_bluetooth">Bluetooth</string>
     <string name="link_indicator_bluetooth">Keys go over Bluetooth</string>
     <string name="card_control_computer">Control %1$s</string>

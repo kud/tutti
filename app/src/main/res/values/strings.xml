@@ -19,6 +19,8 @@
     <string name="bt_allow">Allow</string>
     <string name="bt_turn_on">Turn on</string>
     <string name="bt_retry">Try again</string>
+    <string name="bt_connect">Connect</string>
+    <string name="bt_bonded_pick">Already paired with this phone</string>
     <string name="bt_pair_steps">1. Tap Make visible.\n2. On the TV: Settings › Remotes &amp; Accessories › Pair accessory, then choose tutti.\n3. Confirm the code on both: that\'s it.</string>
     <string name="bt_role_note">Only one app at a time can be a Bluetooth keyboard. tutti takes the role only while it needs it and gives it back after.</string>
     <string name="bt_layout">The TV\'s keyboard layout</string>

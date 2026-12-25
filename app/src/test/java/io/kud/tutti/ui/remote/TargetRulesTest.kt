@@ -19,6 +19,12 @@ class TargetRulesTest {
     }
 
     @Test
+    fun `a chip shows when the tv has a bluetooth keyboard and mouse row`() {
+        val tvBt = TargetRow("tv-bluetooth", "BRAVIA", TargetKind.TV, RemoteLink.NONE, current = false, bluetoothMode = true)
+        assertTrue(targetChipShown(listOf(tv, tvBt)))
+    }
+
+    @Test
     fun `the current target is the ticked row, else the tv`() {
         assertEquals("tv", currentTarget(listOf(tv.copy(current = false), mac))?.id)
         assertEquals(mac.copy(current = true), currentTarget(listOf(tv.copy(current = false), mac.copy(current = true))))

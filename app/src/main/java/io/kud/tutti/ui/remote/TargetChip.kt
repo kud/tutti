@@ -104,7 +104,8 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(painterResource(current.kind.glyph()), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+            val icon = if (current.bluetoothMode) R.drawable.ic_bluetooth else current.kind.glyph()
+            Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
             Text(
                 current.name,
                 style = MaterialTheme.typography.labelLarge,
@@ -121,7 +122,13 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
  * by colour alone. TalkBack reads each as a radio button. A tap points the remote and closes.
  */
 @Composable
-fun TargetSheet(rows: List<TargetRow>, onPick: (TargetRow) -> Unit, onDismiss: () -> Unit, onShowOnTv: (TargetRow) -> Unit = {}) {
+fun TargetSheet(
+    rows: List<TargetRow>,
+    onPick: (TargetRow) -> Unit,
+    onDismiss: () -> Unit,
+    onShowOnTv: (TargetRow) -> Unit = {},
+    onDisconnect: (TargetRow) -> Unit = {},
+) {
     TuttiSheet(onDismissRequest = onDismiss) {
         Text(
             stringResource(R.string.target_sheet_title),
@@ -131,14 +138,30 @@ fun TargetSheet(rows: List<TargetRow>, onPick: (TargetRow) -> Unit, onDismiss: (
                 .semantics { heading() },
         )
         Column(Modifier.padding(bottom = 16.dp)) {
-            for (row in rows) TargetSheetRow(row, onShowOnTv = { onShowOnTv(row) }) { onPick(row) }
+            for (row in rows) {
+                TargetSheetRow(
+                    row = row,
+                    onShowOnTv = { onShowOnTv(row) },
+                    onDisconnect = { onDisconnect(row) },
+                ) { onPick(row) }
+            }
         }
     }
 }
 
 @Composable
-private fun TargetSheetRow(row: TargetRow, onShowOnTv: () -> Unit = {}, onClick: () -> Unit) {
-    val words = linkWords(row.link)
+private fun TargetSheetRow(
+    row: TargetRow,
+    onShowOnTv: () -> Unit = {},
+    onDisconnect: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val words = when {
+        row.connecting -> stringResource(R.string.target_link_connecting)
+        row.bluetoothMode && row.link == RemoteLink.NONE -> stringResource(R.string.target_tv_bluetooth_idle)
+        else -> linkWords(row.link)
+    }
+    val icon = if (row.bluetoothMode) R.drawable.ic_bluetooth else row.kind.glyph()
     Row(
         Modifier
             .fillMaxWidth()
@@ -147,11 +170,16 @@ private fun TargetSheetRow(row: TargetRow, onShowOnTv: () -> Unit = {}, onClick:
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(row.kind.glyph()), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(words, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (row.link == RemoteLink.BLUETOOTH || row.connecting) {
+            androidx.compose.material3.TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.target_disconnect), maxLines = 1)
+            }
         }
         // One gesture for "the Mac on the TV": wake, switch input, target it (item 10).
         if (row.showOnTv) {

@@ -90,28 +90,49 @@ fun rememberHasGyroscope(): Boolean {
 @Composable
 fun PointerPad(
     mode: PadMode,
-    onMove: (List<MouseStep>) -> Unit,
+    onMove: (List<MouseStep>, Int) -> Unit,
     onClick: (Int) -> Unit,
     onNextMode: () -> Unit,
     onPickMode: (PadMode) -> Unit,
     modifier: Modifier = Modifier,
     stripOnLeft: Boolean = false,
     down: Boolean = false,
+    connecting: Boolean = false,
     downReason: String? = null,
     /** Why gyro can't run, or null when it can. */
     gyroReason: String? = null,
+    onButtonsChange: (Int) -> Unit = {},
+    onRetry: () -> Unit = {},
     corner: Dp = 28.dp,
 ) {
     val haptics = rememberHaptics()
     val move by rememberUpdatedState(onMove)
     val click by rememberUpdatedState(onClick)
+    val buttonsChange by rememberUpdatedState(onButtonsChange)
+    val retry by rememberUpdatedState(onRetry)
     val motion = remember { TouchpadMotion() }
     val shape = RoundedCornerShape(corner)
     val outline = MaterialTheme.colorScheme.outline
     val gyro = mode == PadMode.GYRO
+    var heldButtons by remember { mutableStateOf(0) }
+    val activeButtons by rememberUpdatedState(heldButtons)
+
+    DisposableEffect(down) {
+        if (down && heldButtons != 0) {
+            heldButtons = 0
+            buttonsChange(0)
+        }
+        onDispose {
+            if (heldButtons != 0) {
+                heldButtons = 0
+                buttonsChange(0)
+            }
+        }
+    }
 
     val surfaceLabel = stringResource(if (gyro) R.string.pointer_gyro_label else R.string.pointer_pad_label)
     val hint = stringResource(if (gyro) R.string.pointer_gyro_hint else R.string.pointer_pad_hint)
+    val connectingWords = stringResource(R.string.target_link_connecting)
     val modeLabel = stringResource(R.string.pad_mode_label)
     val names = mapOf(
         PadMode.TOUCHPAD to stringResource(R.string.pad_mode_touchpad),
@@ -126,11 +147,11 @@ fun PointerPad(
     val leftClick = stringResource(R.string.click_left_said)
     var frozen by remember { mutableStateOf(false) }
 
-    if (gyro && !down) GyroSensor(frozen = frozen, onMove = { move(it) })
+    if (gyro && !down) GyroSensor(frozen = frozen, onMove = { move(it, activeButtons) })
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (stripOnLeft) ScrollStrip(down, onScroll = { move(it) })
+            if (stripOnLeft) ScrollStrip(down, onScroll = { move(it, 0) })
             Box(
                 Modifier
                     .weight(1f)
@@ -138,7 +159,12 @@ fun PointerPad(
                     .liveOrDashed(!down, outline, corner)
                     .clearAndSetSemantics {
                         contentDescription = surfaceLabel
-                        stateDescription = downReason ?: if (frozen) "" else hint
+                        stateDescription = when {
+                            connecting -> connectingWords
+                            down -> downReason.orEmpty()
+                            gyro && frozen -> ""
+                            else -> hint
+                        }
                         if (!down) {
                             onClick(label = leftClick) {
                                 click(MouseButton.PRIMARY)
@@ -152,9 +178,12 @@ fun PointerPad(
                             }
                         }
                     }
-                    .pointerInput(down, gyro) {
+                    .pointerInput(down, connecting, gyro) {
                         when {
-                            down -> detectTapGestures(onPress = { haptics.bump() })
+                            down -> detectTapGestures(onPress = {
+                                haptics.bump()
+                                if (!connecting) retry()
+                            })
                             gyro -> awaitEachGesture {
                                 val first = awaitFirstDown()
                                 var held = false
@@ -177,6 +206,7 @@ fun PointerPad(
                             }
                             else -> awaitEachGesture {
                                 val firstDown = awaitFirstDown()
+                                motion.reset()
                                 var last = firstDown.uptimeMillis
                                 var travel = 0f
                                 var moved = false
@@ -191,8 +221,8 @@ fun PointerPad(
                                     travel += pan.getDistance()
                                     if (travel > viewConfiguration.touchSlop) moved = true
                                     if (moved) {
-                                        if (pressed >= 2) move(motion.scroll(pan.y.toDouble()))
-                                        else move(motion.move(pan.x.toDouble(), pan.y.toDouble(), (now - last).toDouble()))
+                                        if (pressed >= 2) move(motion.scroll(pan.y.toDouble()), activeButtons)
+                                        else move(motion.move(pan.x.toDouble(), pan.y.toDouble(), (now - last).toDouble()), activeButtons)
                                     }
                                     last = now
                                     event.changes.forEach { it.consume() }
@@ -218,6 +248,7 @@ fun PointerPad(
                     )
                     Text(
                         when {
+                            connecting -> connectingWords
                             down -> downReason.orEmpty()
                             gyro && frozen -> stringResource(R.string.pointer_gyro_frozen)
                             else -> hint
@@ -259,12 +290,30 @@ fun PointerPad(
                     )
                 }
             }
-            if (!stripOnLeft) ScrollStrip(down, onScroll = { move(it) })
+            if (!stripOnLeft) ScrollStrip(down, onScroll = { move(it, 0) })
         }
-        ClickRow(down = down, onClick = { button ->
-            haptics.click()
-            click(button)
-        })
+        ClickRow(
+            down = down,
+            onHold = { button, pressed ->
+                if (down) {
+                    if (pressed) {
+                        haptics.bump()
+                        if (!connecting) retry()
+                    }
+                } else {
+                    val nextButtons = if (pressed) heldButtons or button else heldButtons and button.inv()
+                    if (nextButtons != heldButtons) {
+                        if (pressed) haptics.click()
+                        heldButtons = nextButtons
+                        buttonsChange(nextButtons)
+                    }
+                }
+            },
+            onClick = { button ->
+                haptics.click()
+                click(button)
+            },
+        )
     }
 }
 
@@ -347,22 +396,40 @@ fun ScrollStrip(down: Boolean, onScroll: (List<MouseStep>) -> Unit, modifier: Mo
 
 /** Left, Middle and Right (2026-10-25): three equal buttons, each 48 dp tall with its name in words. */
 @Composable
-fun ClickRow(down: Boolean, onClick: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun ClickRow(
+    down: Boolean,
+    onClick: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onHold: ((Int, Boolean) -> Unit)? = null,
+) {
     Row(modifier.fillMaxWidth().height(CLICK_ROW), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ClickButton(R.string.click_left, R.string.click_left_said, down, Modifier.weight(1f)) { onClick(MouseButton.PRIMARY) }
-        ClickButton(R.string.click_middle, R.string.click_middle_said, down, Modifier.weight(1f)) { onClick(MouseButton.MIDDLE) }
-        ClickButton(R.string.click_right, R.string.click_right_said, down, Modifier.weight(1f)) { onClick(MouseButton.SECONDARY) }
+        ClickButton(R.string.click_left, R.string.click_left_said, down, Modifier.weight(1f), onHold = onHold?.let { h -> { p -> h(MouseButton.PRIMARY, p) } }) { onClick(MouseButton.PRIMARY) }
+        ClickButton(R.string.click_middle, R.string.click_middle_said, down, Modifier.weight(1f), onHold = onHold?.let { h -> { p -> h(MouseButton.MIDDLE, p) } }) { onClick(MouseButton.MIDDLE) }
+        ClickButton(R.string.click_right, R.string.click_right_said, down, Modifier.weight(1f), onHold = onHold?.let { h -> { p -> h(MouseButton.SECONDARY, p) } }) { onClick(MouseButton.SECONDARY) }
     }
 }
 
 @Composable
-private fun ClickButton(name: Int, said: Int, down: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ClickButton(
+    name: Int,
+    said: Int,
+    down: Boolean,
+    modifier: Modifier,
+    onHold: ((Boolean) -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val haptics = rememberHaptics()
+    val hold by rememberUpdatedState(onHold)
+    val click by rememberUpdatedState(onClick)
+    var pressed by remember { mutableStateOf(false) }
     val label = stringResource(said)
     Surface(
-        onClick = { if (down) haptics.bump() else onClick() },
         shape = RoundedCornerShape(16.dp),
-        color = if (down) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = when {
+            down -> Color.Transparent
+            pressed -> MaterialTheme.colorScheme.secondaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
         border = if (down) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxHeight()
@@ -372,8 +439,34 @@ private fun ClickButton(name: Int, said: Int, down: Boolean, modifier: Modifier,
                 contentDescription = label
                 role = Role.Button
                 onClick {
-                    if (down) haptics.bump() else onClick()
+                    if (down) haptics.bump() else click()
                     true
+                }
+            }
+            .pointerInput(down) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    val h = hold
+                    if (h != null) {
+                        pressed = !down
+                        h(true)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                if (event.changes.none { it.pressed }) break
+                                event.changes.forEach { it.consume() }
+                            }
+                        } finally {
+                            pressed = false
+                            h(false)
+                        }
+                    } else {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) break
+                        }
+                        if (down) haptics.bump() else click()
+                    }
                 }
             },
     ) {

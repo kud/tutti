@@ -88,6 +88,7 @@ import io.kud.tutti.controller.TuttiController
 import io.kud.tutti.protocol.devices.DeviceKind
 import io.kud.tutti.protocol.devices.KeyAvailability
 import io.kud.tutti.protocol.hid.RemoteLink
+import io.kud.tutti.platform.bluetooth.HidPhase
 import io.kud.tutti.platform.data.PadMode
 import androidx.compose.runtime.mutableStateMapOf
 import io.kud.tutti.ui.common.LocalMessages
@@ -266,10 +267,16 @@ fun RemoteScreen(
     }
     val onComputer = targets.target?.kind == DeviceKind.COMPUTER
     // Keys go through the router whenever a key may leave the LAN: a computer target, or the TV over Bluetooth.
-    val routed = onComputer || targets.link == RemoteLink.BLUETOOTH
+    val routed = onComputer || targets.link == RemoteLink.BLUETOOTH || targets.tvBluetoothMode
     val computerUnavailable = stringResource(R.string.computer_unavailable)
     val notOverBluetooth = stringResource(R.string.target_not_over_bluetooth)
     val linkDown = stringResource(R.string.target_link_down)
+    val btDownReason = when (targets.hidPhase) {
+        HidPhase.BUSY -> stringResource(R.string.bt_status_busy)
+        HidPhase.BLUETOOTH_OFF -> stringResource(R.string.bt_status_off)
+        HidPhase.NEEDS_PERMISSION -> stringResource(R.string.bt_status_permission)
+        else -> linkDown
+    }
     val computerMeanings = computerMeaningWords()
     fun keyDown(code: Int): Boolean = routed && targets.availability(code) != KeyAvailability.AVAILABLE
     fun keyMeaning(code: Int): String? = if (onComputer && !keyDown(code)) computerMeanings(code) else null
@@ -340,7 +347,7 @@ fun RemoteScreen(
             KeyAvailability.AVAILABLE -> return true
             KeyAvailability.NOT_ON_COMPUTER -> computerUnavailable
             KeyAvailability.NOT_OVER_BLUETOOTH -> notOverBluetooth
-            KeyAvailability.LINK_DOWN -> linkDown
+            KeyAvailability.LINK_DOWN -> btDownReason
         }
         haptics.bump()
         messages?.show(why)
@@ -365,7 +372,7 @@ fun RemoteScreen(
             KeyAvailability.AVAILABLE -> return
             KeyAvailability.NOT_ON_COMPUTER -> computerUnavailable
             KeyAvailability.NOT_OVER_BLUETOOTH -> notOverBluetooth
-            KeyAvailability.LINK_DOWN -> linkDown
+            KeyAvailability.LINK_DOWN -> btDownReason
         }
         haptics.bump()
         messages?.show(why)
@@ -757,21 +764,24 @@ fun RemoteScreen(
                         val pointer = @Composable { m: Modifier ->
                             PointerPad(
                                 mode = btMode,
-                                onMove = { target.move(it) },
+                                onMove = { steps, buttons -> target.move(steps, buttons) },
                                 onClick = target::click,
                                 onNextMode = { pickPadMode(nextPadMode(btMode, bluetooth = true)) },
                                 onPickMode = ::pickPadMode,
                                 modifier = m.semantics { traversalIndex = 0f },
                                 stripOnLeft = !padOnRight,
                                 down = targets.link == RemoteLink.NONE,
-                                downReason = linkDown,
+                                connecting = targets.hidConnectingTo != null && targets.hidConnectingTo == targets.target?.id,
+                                downReason = btDownReason,
                                 gyroReason = gyroWhy,
+                                onButtonsChange = target::setMouseButtons,
+                                onRetry = target::reconnectBluetooth,
                             )
                         }
                         val pad = @Composable { m: Modifier ->
                             if (pointerPad) pointer(m) else Pad(
                                 down = if (routed) targets.link == RemoteLink.NONE else padLink.down,
-                                downReason = if (routed) linkDown else padReason,
+                                downReason = if (routed) btDownReason else padReason,
                                 mode = if (routed) PadMode.DPAD else state.prefs.padMode,
                                 onKey = { if (routed || !tvAsleepAlone(it)) sendKey(it) },
                                 onSelectHold = { down -> if (!down || routed || !tvAsleepAlone()) holdSelect(down) },
@@ -945,12 +955,21 @@ fun RemoteScreen(
         TargetSheet(
             rows = targetRows(targets, tvInput = state.tv.input, tvPowered = tvPowered(state), ipControl = state.ipControlSet),
             onPick = { row ->
-                target.setTarget(row.id)
+                if (row.bluetoothMode) {
+                    target.setTvBluetoothMode(true)
+                } else {
+                    target.setTarget(row.id)
+                }
                 targetSheet = false
             },
             onShowOnTv = { row ->
                 haptics.select()
                 target.showOnTv(row.id)
+                targetSheet = false
+            },
+            onDisconnect = { row ->
+                haptics.click()
+                target.disconnectBluetooth(row.id)
                 targetSheet = false
             },
             onDismiss = { targetSheet = false },

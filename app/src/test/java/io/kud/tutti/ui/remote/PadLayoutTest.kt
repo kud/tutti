@@ -234,4 +234,17 @@ class PadLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `switching between classic remote and bluetooth pointer keeps the exact same pad height`() {
+        for ((w, h) in listOf(360f to 640f, 360f to 760f, 390f to 844f, 412f to 915f)) {
+            val available = h - chrome
+            val padWidth = w - 32f - 12f - 64f
+            for (size in PadSize.entries) {
+                val classic = placePad(available, padWidth, size, pointer = false)
+                val pointer = placePad(available, padWidth, size, pointer = true)
+                assertEquals(classic, pointer)
+            }
+        }
+    }
 }

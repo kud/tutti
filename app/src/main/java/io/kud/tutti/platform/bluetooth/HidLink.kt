@@ -9,11 +9,15 @@ import android.bluetooth.BluetoothHidDevice
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.kud.tutti.protocol.hid.ConsumerUsage
 import io.kud.tutti.protocol.hid.HidDescriptor
@@ -80,14 +84,39 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
     private val sends = Executors.newSingleThreadExecutor { Thread(it, "tutti-hid") }
 
     private var proxy: BluetoothHidDevice? = null
-    private var wanted = false
-    private var connected: BluetoothDevice? = null
+    @Volatile private var appRegistered = false
+    @Volatile private var wanted = false
+    @Volatile private var connected: BluetoothDevice? = null
 
     /** Who wants the role now: the remote in front, a pairing step in Settings. Registered while any does. */
     private val holders = mutableSetOf<String>()
 
     /** The host the remote wants connected ([hold]); null waits for a host to connect on its own. */
     @Volatile private var desired: String? = null
+
+    /** Suppresses automatic retries after an explicit [disconnect] until [hold] or [retry]. */
+    @Volatile private var manualDisconnect = false
+
+    private var retryAttempts = 0
+    private var receiverRegistered = false
+    private var retryTask: Runnable? = null
+    private var connectTimeoutTask: Runnable? = null
+
+    private val adapterReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+            when (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)) {
+                BluetoothAdapter.STATE_ON -> if (wanted) register()
+                BluetoothAdapter.STATE_TURNING_OFF, BluetoothAdapter.STATE_OFF -> {
+                    cancelTimers()
+                    proxy = null
+                    appRegistered = false
+                    connected = null
+                    if (wanted) _state.update { it.copy(phase = HidPhase.BLUETOOTH_OFF, host = null) }
+                }
+            }
+        }
+    }
 
     init {
         if (adapter == null || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)) {
@@ -133,6 +162,7 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
     @Synchronized
     fun acquire(tag: String) {
         holders += tag
+        watchAdapter(true)
         register()
     }
 
@@ -140,7 +170,10 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
     @Synchronized
     fun release(tag: String) {
         holders -= tag
-        if (holders.isEmpty()) unregister()
+        if (holders.isEmpty()) {
+            watchAdapter(false)
+            unregister()
+        }
     }
 
     /**
@@ -149,14 +182,60 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
      * is connected. Effective only while the role is held.
      */
     fun hold(address: String?) {
+        val changed = desired != address
         desired = address
+        if (address != null) {
+            manualDisconnect = false
+            if (changed) retryAttempts = 0
+        }
+        cancelRetry()
         val current = connected
         when {
-            address == null || proxy == null -> Unit
+            address == null -> Unit
+            proxy == null -> if (wanted) register()
+            !appRegistered -> Unit // onAppStatusChanged(registered = true) will connect to [desired].
             current?.address == address -> Unit
-            current != null -> disconnect() // onConnectionStateChanged reconnects to [desired].
+            current != null -> disconnect(explicit = false) // onConnectionStateChanged reconnects to [desired].
             _state.value.phase == HidPhase.CONNECTING && _state.value.host?.address == address -> Unit
             else -> reconnect(address)
+        }
+    }
+
+    /**
+     * Forces a fresh connection attempt to [address] (or the current [desired] host), even if
+     * the same host previously failed to connect.
+     */
+    fun retry(address: String? = desired) {
+        if (address == null) return
+        desired = address
+        manualDisconnect = false
+        retryAttempts = 0
+        cancelTimers()
+        val current = connected
+        when {
+            !wanted -> Unit
+            proxy == null -> register()
+            !appRegistered -> Unit
+            current?.address == address -> Unit
+            current != null -> disconnect(explicit = false)
+            else -> reconnect(address)
+        }
+    }
+
+    private fun watchAdapter(on: Boolean) {
+        if (on && !receiverRegistered) {
+            runCatching {
+                ContextCompat.registerReceiver(
+                    context,
+                    adapterReceiver,
+                    IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                receiverRegistered = true
+            }
+        } else if (!on && receiverRegistered) {
+            runCatching { context.unregisterReceiver(adapterReceiver) }
+            receiverRegistered = false
         }
     }
 
@@ -166,7 +245,14 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
         if (!hasConnect()) return _state.update { it.copy(phase = HidPhase.NEEDS_PERMISSION) }
         refreshBonded()
         if (!adapter.isEnabled) return _state.update { it.copy(phase = HidPhase.BLUETOOTH_OFF) }
-        if (proxy != null) return
+        if (proxy != null) {
+            if (appRegistered) {
+                desired?.let { addr ->
+                    if (connected?.address != addr && _state.value.phase != HidPhase.CONNECTING) reconnect(addr)
+                }
+            }
+            return
+        }
         _state.update { it.copy(phase = HidPhase.REGISTERING) }
         val asked = adapter.getProfileProxy(context, listener, BluetoothProfile.HID_DEVICE)
         if (!asked) _state.update { it.copy(support = HidSupport.UNSUPPORTED, phase = HidPhase.STOPPED) }
@@ -175,26 +261,79 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
     /** Nobody needs the role: give it back so another app (or none) can have it. */
     private fun unregister() {
         wanted = false
-        val p = proxy ?: return _state.update { it.copy(phase = HidPhase.STOPPED) }
-        if (hasConnect()) runCatching { p.unregisterApp() }
+        appRegistered = false
+        cancelTimers()
+        val p = proxy ?: return _state.update { it.copy(phase = HidPhase.STOPPED, host = null) }
+        if (hasConnect()) {
+            connected?.let { runCatching { p.disconnect(it) } }
+            runCatching { p.unregisterApp() }
+        }
         adapter?.closeProfileProxy(BluetoothProfile.HID_DEVICE, p)
         proxy = null
         connected = null
-        _state.update { it.copy(phase = HidPhase.STOPPED) }
+        _state.update { it.copy(phase = HidPhase.STOPPED, host = null) }
     }
 
     private fun reconnect(address: String) {
         val p = proxy ?: return
-        if (!hasConnect() || !BluetoothAdapter.checkBluetoothAddress(address)) return
+        if (!appRegistered || !hasConnect() || !BluetoothAdapter.checkBluetoothAddress(address)) return
         val device = adapter?.getRemoteDevice(address) ?: return
+        cancelTimers()
         _state.update { it.copy(phase = HidPhase.CONNECTING, host = host(device)) }
-        if (!p.connect(device)) _state.update { it.copy(phase = HidPhase.READY) }
+        val ok = runCatching { p.connect(device) }.getOrDefault(false)
+        if (!ok) {
+            _state.update { it.copy(phase = HidPhase.READY) }
+            scheduleRetry(address)
+            return
+        }
+        val timeout = Runnable {
+            if (connected == null && _state.value.phase == HidPhase.CONNECTING && _state.value.host?.address == address) {
+                if (hasConnect()) runCatching { p.disconnect(device) }
+                _state.update { it.copy(phase = HidPhase.READY) }
+                scheduleRetry(address)
+            }
+        }
+        connectTimeoutTask = timeout
+        main.postDelayed(timeout, CONNECT_TIMEOUT_MS)
     }
 
-    fun disconnect() {
+    private fun scheduleRetry(address: String) {
+        if (manualDisconnect || !wanted || !appRegistered || desired != address || connected != null) return
+        val delayMs = RETRY_DELAYS_MS.getOrNull(retryAttempts) ?: return
+        retryAttempts++
+        cancelRetry()
+        val task = Runnable {
+            if (!manualDisconnect && wanted && appRegistered && desired == address && connected == null) {
+                reconnect(address)
+            }
+        }
+        retryTask = task
+        main.postDelayed(task, delayMs)
+    }
+
+    private fun cancelRetry() {
+        retryTask?.let(main::removeCallbacks)
+        retryTask = null
+    }
+
+    private fun cancelTimers() {
+        cancelRetry()
+        connectTimeoutTask?.let(main::removeCallbacks)
+        connectTimeoutTask = null
+    }
+
+    fun disconnect() = disconnect(explicit = true)
+
+    private fun disconnect(explicit: Boolean) {
+        if (explicit) {
+            manualDisconnect = true
+            cancelTimers()
+        }
         val p = proxy ?: return
-        val device = connected ?: return
-        if (hasConnect()) p.disconnect(device)
+        val device = connected ?: _state.value.host?.address?.let { addr ->
+            if (_state.value.phase == HidPhase.CONNECTING && BluetoothAdapter.checkBluetoothAddress(addr)) adapter?.getRemoteDevice(addr) else null
+        } ?: return
+        if (hasConnect()) runCatching { p.disconnect(device) }
     }
 
     fun type(strokes: List<KeyStroke>) = send { p, d ->
@@ -217,6 +356,11 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
     fun move(steps: List<MouseStep>, buttons: Int = 0) {
         if (steps.isEmpty()) return
         send { p, d -> steps.forEach { p.sendReport(d, HidDescriptor.MOUSE_ID, HidReports.mouse(buttons, it.dx, it.dy, it.wheel)) } }
+    }
+
+    /** Updates held mouse buttons (bit mask of [io.kud.tutti.protocol.hid.MouseButton]) for press-and-drag. */
+    fun setMouseButtons(buttons: Int) = send { p, d ->
+        p.sendReport(d, HidDescriptor.MOUSE_ID, HidReports.mouse(buttons))
     }
 
     fun click(button: Int) = send { p, d ->
@@ -249,33 +393,86 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
 
     private val callback = object : BluetoothHidDevice.Callback() {
         override fun onAppStatusChanged(pluggedDevice: BluetoothDevice?, registered: Boolean) {
+            appRegistered = registered
             if (!registered) {
+                cancelTimers()
                 connected = null
                 // Refused while we wanted it: another app holds the role (or the stack said no).
                 _state.update { it.copy(phase = if (wanted && proxy != null) HidPhase.BUSY else HidPhase.STOPPED) }
                 return
             }
+            val p = proxy
+            val alreadyConnected = pluggedDevice != null && p != null && hasConnect() &&
+                runCatching { p.getConnectionState(pluggedDevice) == BluetoothProfile.STATE_CONNECTED }.getOrDefault(false)
+            if (alreadyConnected && pluggedDevice != null && (desired == null || desired == pluggedDevice.address)) {
+                connected = pluggedDevice
+                retryAttempts = 0
+                _state.update { it.copy(support = HidSupport.SUPPORTED, phase = HidPhase.CONNECTED, host = host(pluggedDevice)) }
+                refreshBonded()
+                return
+            }
             _state.update { it.copy(support = HidSupport.SUPPORTED, phase = HidPhase.READY) }
             // Only the host asked for; a host that connects by itself (pairing) is still welcome.
-            desired?.let(::reconnect)
+            if (!manualDisconnect) desired?.let { addr -> main.post { reconnect(addr) } }
         }
 
         override fun onConnectionStateChanged(device: BluetoothDevice, state: Int) {
             when (state) {
                 BluetoothProfile.STATE_CONNECTED -> {
+                    cancelTimers()
+                    retryAttempts = 0
                     connected = device
                     _state.update { it.copy(phase = HidPhase.CONNECTED, host = host(device)) }
                     refreshBonded()
                 }
                 BluetoothProfile.STATE_CONNECTING -> _state.update { it.copy(phase = HidPhase.CONNECTING, host = host(device)) }
                 BluetoothProfile.STATE_DISCONNECTED -> {
+                    connectTimeoutTask?.let(main::removeCallbacks)
+                    connectTimeoutTask = null
                     if (connected == device) connected = null
                     _state.update { if (it.phase == HidPhase.STOPPED || it.phase == HidPhase.BUSY) it else it.copy(phase = HidPhase.READY) }
-                    // A host switch: the old one is gone, now the one the remote wants.
                     val next = desired
-                    if (next != null && next != device.address && proxy != null && connected == null) main.post { reconnect(next) }
+                    if (!manualDisconnect && next != null && appRegistered && proxy != null && connected == null) {
+                        if (next != device.address) {
+                            // A host switch: the old one is gone, connect to the new one at once.
+                            main.post { reconnect(next) }
+                        } else {
+                            // Same host dropped or refused: bounded retry so transient BT hiccups recover.
+                            scheduleRetry(next)
+                        }
+                    }
                 }
             }
+        }
+
+        override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
+            val p = proxy ?: return
+            if (!hasConnect()) return
+            val payload = when (id.toInt()) {
+                HidDescriptor.KEYBOARD_ID -> HidReports.keyboardReleased()
+                HidDescriptor.MOUSE_ID -> HidReports.mouse()
+                HidDescriptor.CONSUMER_ID -> HidReports.consumer(0)
+                else -> {
+                    runCatching { p.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID) }
+                    return
+                }
+            }
+            runCatching { p.replyReport(device, type, id, payload) }
+        }
+
+        override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray?) {
+            val p = proxy ?: return
+            if (hasConnect()) runCatching { p.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+        }
+
+        override fun onSetProtocol(device: BluetoothDevice, protocol: Byte) {
+            val p = proxy ?: return
+            if (hasConnect()) runCatching { p.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+        }
+
+        override fun onVirtualCableUnplug(device: BluetoothDevice) {
+            if (connected == device) connected = null
+            _state.update { if (it.phase == HidPhase.STOPPED || it.phase == HidPhase.BUSY) it else it.copy(phase = HidPhase.READY) }
         }
     }
 
@@ -287,6 +484,7 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
                 return
             }
             proxy = hid
+            appRegistered = false
             val sdp = BluetoothHidDeviceAppSdpSettings(
                 HidDescriptor.NAME,
                 HidDescriptor.DESCRIPTION,
@@ -299,13 +497,17 @@ class HidLink @Inject constructor(@ApplicationContext private val context: Conte
         }
 
         override fun onServiceDisconnected(profile: Int) {
+            cancelTimers()
             proxy = null
+            appRegistered = false
             connected = null
-            _state.update { it.copy(phase = HidPhase.STOPPED) }
+            _state.update { it.copy(phase = HidPhase.STOPPED, host = null) }
         }
     }
 
     private companion object {
         const val PROBE_MS = 3_000L
+        const val CONNECT_TIMEOUT_MS = 10_000L
+        val RETRY_DELAYS_MS = longArrayOf(2_000L, 5_000L)
     }
 }

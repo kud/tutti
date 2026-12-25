@@ -20,6 +20,8 @@
     <string name="bt_allow">Autoriser</string>
     <string name="bt_turn_on">Activer</string>
     <string name="bt_retry">Réessayer</string>
+    <string name="bt_connect">Connecter</string>
+    <string name="bt_bonded_pick">Déjà associé à ce téléphone</string>
     <string name="bt_pair_steps">1. Touchez Rendre visible.\n2. Sur la TV : Paramètres › Télécommandes et accessoires › Associer un accessoire, puis choisissez tutti.\n3. Confirmez le code des deux côtés : c\'est fait.</string>
     <string name="bt_role_note">Une seule app à la fois peut servir de clavier Bluetooth. tutti prend ce rôle seulement quand il en a besoin, puis le rend.</string>
     <string name="bt_layout">Disposition du clavier sur la TV</string>
