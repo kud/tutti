@@ -255,7 +255,13 @@ fun TuttiApp(
                         messages.show(event.sceneName?.let { resources.getString(R.string.scene_undone, it) } ?: resources.getString(R.string.scene_undone_generic))
                     }
                 }
-                TuttiEvent.VolumeLimit -> haptics.bump()
+                is TuttiEvent.VolumeLimit -> {
+                    haptics.bump()
+                    if (event.cecCapBlocked) {
+                        val text = resources.getString(R.string.volume_cec_cap_blocked)
+                        if (messages.current?.text != text) messages.show(text)
+                    }
+                }
                 is TuttiEvent.ActionFailed -> problems.report(resources.getString(if (event.keyRefused) R.string.error_key_refused else R.string.error_action_failed), event.detail)
                 is TuttiEvent.KeyNotSent -> {
                     // The press's own click already played: a dropped key gets the reject, and nothing
