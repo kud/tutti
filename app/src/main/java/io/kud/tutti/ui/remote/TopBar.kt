@@ -71,6 +71,7 @@ fun TopBarOverflow(
     onMic: (() -> Unit)? = null,
     onKeyboard: (() -> Unit)? = null,
     onInput: (() -> Unit)? = null,
+    onSleepTimer: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -115,6 +116,17 @@ fun TopBarOverflow(
                     onClick = {
                         open = false
                         run()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
+            if (onSleepTimer != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.gentle_off_menu)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_bedtime), contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onSleepTimer()
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 )

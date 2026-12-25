@@ -148,10 +148,10 @@ fun RemoteScreen(
     var sheet2 by remember { mutableStateOf<RemoteSheet?>(null) }
     var powerSheet by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    // The gentle switch-off timer: its end, and a clock that ticks only while one runs.
+    // The gentle switch-off timer: its end, and a clock that ticks while one runs or the Power sheet is open.
     val gentleTimer by SleepTimers.state.collectAsState()
-    val gentleNow by produceState(System.currentTimeMillis(), gentleTimer) {
-        while (gentleTimer != null) {
+    val gentleNow by produceState(System.currentTimeMillis(), gentleTimer, powerSheet) {
+        while (gentleTimer != null || powerSheet) {
             value = System.currentTimeMillis()
             kotlinx.coroutines.delay(15_000L)
         }
@@ -598,6 +598,7 @@ fun RemoteScreen(
                         onMic = if (state.dock.holds(DockAction.Remote(RowButton.VOICE))) null else ({ sheet2 = RemoteSheet.VOICE }),
                         onKeyboard = if (state.dock.holds(DockAction.Remote(RowButton.KEYBOARD))) null else ({ input = InputRules.keyboardKey(input) }),
                         onInput = if (state.dock.holds(DockAction.Remote(RowButton.INPUT))) null else ({ sheet2 = RemoteSheet.INPUTS }),
+                        onSleepTimer = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
                         onScenes = onOpenScenes,
                         onEditDock = { onEditingChange(true) },
                         onSettings = onOpenSettings,
@@ -617,10 +618,16 @@ fun RemoteScreen(
                             icon = R.drawable.ic_power,
                             contentDescription = stringResource(if (state.waking) R.string.power_waking else R.string.action_power),
                             onClick = { controller.power() },
-                            // TV only, soundbar only or both (Erwann, 2026-10-24), and the TV's sleep timer:
-                            // with a TV set up, alone or with the bar (the gesture audit, 2026-10-25).
-                            onLongClick = { powerSheet = true }.takeIf { state.devices.tv != null },
-                            onLongClickLabel = stringResource(if (state.devices.bar != null) R.string.power_long_label else R.string.power_long_label_tv),
+                            // TV only, soundbar only or both (Erwann, 2026-10-24), and the gentle switch-off timer:
+                            // offered whenever any device is set up, bar-only included.
+                            onLongClick = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
+                            onLongClickLabel = stringResource(
+                                when {
+                                    state.devices.tv != null && state.devices.bar != null -> R.string.power_long_label
+                                    state.devices.tv != null -> R.string.power_long_label_tv
+                                    else -> R.string.gentle_off_menu
+                                },
+                            ),
                             feedback = FeedbackEvent.SELECT,
                             active = shortPowered == true,
                             size = 52.dp,

@@ -28,7 +28,12 @@
     <string name="gentle_off_at_tomorrow">Arrêt demain à %1$s</string>
     <string name="gentle_off_card_tomorrow">Arrêt demain à %1$s · encore %2$s</string>
     <string name="gentle_off_span_hours">%1$d h %2$02d</string>
-    <string name="gentle_off_at_time">À une heure…</string>
+    <string name="gentle_off_menu">Extinction programmée</string>
+    <string name="gentle_off_at_time">À une heure précise…</string>
     <string name="gentle_off_at_time_label">Éteindre à l’heure de votre choix</string>
+    <string name="gentle_off_picker_title">Éteindre à</string>
+    <string name="gentle_off_picker_confirm">Programmer</string>
+    <string name="gentle_off_picker_preview">Dans %1$s · le volume baisse à %2$s</string>
+    <string name="gentle_off_picker_preview_tomorrow">Demain · dans %1$s · le volume baisse à %2$s</string>
     <string name="gentle_off_too_soon">Choisissez une heure au moins 2 minutes plus tard : le volume a besoin de ce temps pour baisser.</string>
 </resources>

@@ -22,7 +22,7 @@
     <string name="gestures_kind_tap">Tap</string>
 
     <string name="gesture_power_long">Choose what turns off</string>
-    <string name="gesture_power_long_detail">Long press Power: the TV, the soundbar or both, and the TV\'s sleep timer.</string>
+    <string name="gesture_power_long_detail">Long press Power: the TV, the soundbar or both, screen off, and the switch-off timer (also in ⋮).</string>
     <string name="gesture_now_showing_long">App actions</string>
     <string name="gesture_now_showing_long_detail">Long press the On the TV card: pin the app, or close the TV\'s apps.</string>
     <string name="gesture_pad_hold">Keep moving</string>

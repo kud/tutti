@@ -127,7 +127,7 @@ internal fun NowShowingCard(
                 else -> null
             }
             if (fit.size == CardSize.FULL) {
-                Full(now, words, fit.height, appIcons, wake, cast?.takeIf { castFits(now) })
+                Full(now, words, fit.height, appIcons, wake, cast?.takeIf { castFits(now) }, timer)
             } else {
                 Line(now, words, appIcons, wake, cast?.takeIf { castFits(now) })
             }
@@ -213,6 +213,7 @@ private fun Full(
     appIcons: Map<String, String>,
     action: (@Composable () -> Unit)?,
     cast: io.kud.tutti.protocol.cast.CastNowPlaying?,
+    timer: String?,
 ) {
     // 104 dp gives a 56 dp icon and a large title; the room above that grows both, up to 140 dp.
     val grow = ((height - CARD_FULL) / (CARD_MAX - CARD_FULL)).coerceIn(0f, 1f)
@@ -225,12 +226,23 @@ private fun Full(
         CastLead(showing, icon, appIcons, cast)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-            Text(
-                stringResource(if (showing is CardShowing.OnTheBar) R.string.card_on_the_bar else R.string.card_on_the_tv).uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(if (showing is CardShowing.OnTheBar) R.string.card_on_the_bar else R.string.card_on_the_tv).uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                if (cast != null && timer != null) {
+                    Text(
+                        " · $timer",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             Text(words.title, style = title, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (cast != null) {
                 // The Cast title takes the detail line's place, the channel always under it

@@ -1,14 +1,13 @@
 package io.kud.tutti.ui.remote
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,43 +15,49 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
 import io.kud.tutti.controller.PowerTarget
 import io.kud.tutti.protocol.sleep.SleepFade
 import io.kud.tutti.protocol.sleep.SwitchOffAt
-import android.app.TimePickerDialog
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
+import io.kud.tutti.sleep.GentleOffRow
+import io.kud.tutti.ui.common.PinnedHeader
+import io.kud.tutti.ui.common.TuttiSheet
+import io.kud.tutti.ui.common.downFill
+import io.kud.tutti.ui.common.downInk
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import io.kud.tutti.sleep.GentleOffRow
-import io.kud.tutti.ui.common.PinnedHeader
-import io.kud.tutti.ui.common.TuttiSheet
+import java.util.Date
 
 /** One row of the Power sheet: who it is for, and whether a tap turns that on ([on]) or off. */
 data class PowerChoice(val target: PowerTarget, val on: Boolean)
@@ -208,11 +213,11 @@ internal fun gentleOffTomorrow(now: Long, endsAt: Long): Boolean =
     SwitchOffAt.isTomorrow(Instant.ofEpochMilli(now), Instant.ofEpochMilli(endsAt), ZoneId.systemDefault())
 
 /**
- * The gentle switch-off timer: durations and "At a time…", or, while one runs, its end time and
- * time left, a tap cancelling it. "At a time…" opens the system time picker (24-hour when the phone
- * is) and aims at the next time the clock reads it; a time closer than the fade is refused in words.
- * Without exact alarms it says, in words, that it may switch off a few minutes late, and offers the
- * system page that allows exact timing.
+ * The gentle switch-off timer: durations and "At an exact time…", or, while one runs, its end time
+ * and time left, a tap cancelling it. "At an exact time…" opens a themed Material 3 time picker
+ * (24-hour when the phone is) with a live preview of when the fade begins; a time closer than the
+ * fade is refused inline. Without exact alarms it says, in words, that it may switch off a few
+ * minutes late, and offers the system page that allows exact timing.
  */
 @Composable
 private fun GentleOff(
@@ -230,7 +235,7 @@ private fun GentleOff(
     val running = row.running
     if (running?.episode == true) {
         // The end moves with the episode, so its time is "about"; the row says what it follows.
-        val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(running.endsAt))
+        val at = android.text.format.DateFormat.getTimeFormat(context).format(Date(running.endsAt))
         val left = stringResource(R.string.gentle_off_episode_left, at, gentleOffSpan(now, running.endsAt))
         PowerRow(
             R.drawable.ic_bedtime,
@@ -241,7 +246,7 @@ private fun GentleOff(
         return
     }
     if (running != null) {
-        val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(running.endsAt))
+        val at = android.text.format.DateFormat.getTimeFormat(context).format(Date(running.endsAt))
         val left = stringResource(R.string.gentle_off_left, gentleOffSpan(now, running.endsAt))
         PowerRow(
             R.drawable.ic_bedtime,
@@ -251,88 +256,167 @@ private fun GentleOff(
         )
         return
     }
-    var refused by remember { mutableStateOf(false) }
-    val pickTime = {
-        val soon = ZonedDateTime.now().plusMinutes(30)
-        val roundedUp = soon.plusMinutes(((5 - soon.minute % 5) % 5).toLong())
-        TimePickerDialog(
-            context,
-            { _, hour, minute ->
-                when (val plan = SwitchOffAt.plan(Instant.now(), LocalTime.of(hour, minute), ZoneId.systemDefault())) {
-                    is SwitchOffAt.Plan.Start -> {
-                        refused = false
-                        onStartAt(plan.endsAt)
-                    }
-                    is SwitchOffAt.Plan.Refused -> refused = true
-                }
-            },
-            roundedUp.hour,
-            roundedUp.minute,
-            android.text.format.DateFormat.is24HourFormat(context),
-        ).show()
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (row.reason != null) {
         PowerRow(
             R.drawable.ic_bedtime,
             stringResource(R.string.gentle_off_title),
-            row.reason ?: stringResource(R.string.gentle_off_detail),
+            row.reason,
             enabled = false,
-            down = row.reason != null,
+            down = true,
             onClick = {},
         )
-        if (row.reason == null) {
-            // Offered only while Cast reports an item with a known duration (Erwann, 2026-11-12:
-            // « Éteindre à la fin de l'épisode »), first since it is the one that knows the end.
-            if (episodeOffered) {
-                GentleChip(stringResource(R.string.gentle_off_episode), stringResource(R.string.gentle_off_episode_label), Modifier.fillMaxWidth(), onStartEpisode)
-            }
-            // Four to a row, "At a time…" filling what the last row leaves (two slots for six durations).
-            val rows = SleepFade.DURATIONS_MIN.chunked(GENTLE_PER_ROW)
-            val timeLabel = stringResource(R.string.gentle_off_at_time_label)
-            rows.forEachIndexed { index, durations ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (minutes in durations) {
-                        val label = stringResource(R.string.gentle_off_minutes_label, minutes)
-                        GentleChip(stringResource(R.string.gentle_off_minutes, minutes), label, Modifier.weight(1f)) { onStart(minutes) }
-                    }
-                    if (index == rows.lastIndex && durations.size < GENTLE_PER_ROW) {
-                        GentleChip(stringResource(R.string.gentle_off_at_time), timeLabel, Modifier.weight((GENTLE_PER_ROW - durations.size).toFloat()), pickTime)
-                    }
-                }
-            }
-            if (rows.last().size == GENTLE_PER_ROW) {
-                GentleChip(stringResource(R.string.gentle_off_at_time), timeLabel, Modifier.fillMaxWidth(), pickTime)
-            }
-            if (refused) {
-                Text(
-                    stringResource(R.string.gentle_off_too_soon),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        return
+    }
+    var pickingTime by remember { mutableStateOf(false) }
+    Column(
+        Modifier.padding(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 4.dp).semantics(mergeDescendants = true) { heading() },
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(
+                    painterResource(R.drawable.ic_bedtime),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
+                Text(stringResource(R.string.gentle_off_title), style = MaterialTheme.typography.titleSmall)
             }
-            if (!exactAllowed) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.gentle_off_late),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f).padding(start = 4.dp),
-                    )
-                    if (onAllowExact != null) TextButton(onClick = onAllowExact) { Text(stringResource(R.string.gentle_off_allow)) }
+            Text(
+                stringResource(R.string.gentle_off_detail),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        // Offered only while Cast reports an item with a known duration (Erwann, 2026-11-12:
+        // « Éteindre à la fin de l'épisode »), first since it is the one that knows the end.
+        if (episodeOffered) {
+            GentleChip(stringResource(R.string.gentle_off_episode), stringResource(R.string.gentle_off_episode_label), Modifier.fillMaxWidth(), onStartEpisode)
+        }
+        // Two balanced rows of three durations so labels keep breathing room at larger font scales.
+        for (durations in SleepFade.DURATIONS_MIN.chunked(GENTLE_PER_ROW)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (minutes in durations) {
+                    val label = stringResource(R.string.gentle_off_minutes_label, minutes)
+                    GentleChip(stringResource(R.string.gentle_off_minutes, minutes), label, Modifier.weight(1f)) { onStart(minutes) }
                 }
             }
         }
+        val timeLabel = stringResource(R.string.gentle_off_at_time_label)
+        FilledTonalButton(
+            onClick = { pickingTime = true },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = timeLabel },
+        ) {
+            Icon(painterResource(R.drawable.ic_timer), contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.gentle_off_at_time), maxLines = 1, style = MaterialTheme.typography.labelLarge)
+        }
+        if (!exactAllowed) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.gentle_off_late),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f).padding(start = 4.dp),
+                )
+                if (onAllowExact != null) TextButton(onClick = onAllowExact) { Text(stringResource(R.string.gentle_off_allow)) }
+            }
+        }
+    }
+    if (pickingTime) {
+        ExactTimeDialog(
+            nowMs = if (now > 0L) now else System.currentTimeMillis(),
+            onConfirm = { endsAt ->
+                pickingTime = false
+                onStartAt(endsAt)
+            },
+            onDismiss = { pickingTime = false },
+        )
     }
 }
 
-private const val GENTLE_PER_ROW = 4
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExactTimeDialog(
+    nowMs: Long,
+    onConfirm: (Long) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val zone = ZoneId.systemDefault()
+    val defaultTime = remember {
+        val soon = ZonedDateTime.now(zone).plusMinutes(30)
+        soon.plusMinutes(((5 - soon.minute % 5) % 5).toLong())
+    }
+    val pickerState = rememberTimePickerState(
+        initialHour = defaultTime.hour,
+        initialMinute = defaultTime.minute,
+        is24Hour = android.text.format.DateFormat.is24HourFormat(context),
+    )
+    val evalNow = maxOf(nowMs, System.currentTimeMillis())
+    val plan = SwitchOffAt.plan(Instant.ofEpochMilli(evalNow), LocalTime.of(pickerState.hour, pickerState.minute), zone)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.gentle_off_picker_title)) },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                TimePicker(state = pickerState)
+                when (plan) {
+                    is SwitchOffAt.Plan.Start -> {
+                        val fadeAt = android.text.format.DateFormat.getTimeFormat(context).format(Date(SleepFade.fadeStartsAt(plan.endsAt)))
+                        val span = gentleOffSpan(evalNow, plan.endsAt)
+                        Text(
+                            stringResource(if (plan.tomorrow) R.string.gentle_off_picker_preview_tomorrow else R.string.gentle_off_picker_preview, span, fadeAt),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    is SwitchOffAt.Plan.Refused -> {
+                        Text(
+                            stringResource(R.string.gentle_off_too_soon),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = plan is SwitchOffAt.Plan.Start,
+                onClick = {
+                    val fresh = SwitchOffAt.plan(Instant.now(), LocalTime.of(pickerState.hour, pickerState.minute), zone)
+                    if (fresh is SwitchOffAt.Plan.Start) onConfirm(fresh.endsAt)
+                },
+            ) {
+                Text(stringResource(R.string.gentle_off_picker_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.gentle_off_cancel))
+            }
+        },
+    )
+}
+
+private const val GENTLE_PER_ROW = 3
 
 @Composable
 private fun GentleChip(text: String, label: String, modifier: Modifier, onClick: () -> Unit) {
     FilledTonalButton(
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
         modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = label },
     ) {
         Text(text, maxLines = 1, style = MaterialTheme.typography.labelLarge)
@@ -351,30 +435,18 @@ internal fun PowerRow(
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val dash = androidx.compose.runtime.remember { androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f)) }
-    val outline = MaterialTheme.colorScheme.outline
+    val rowBg = MaterialTheme.colorScheme.surfaceContainerHigh.let { if (down) downFill(it) else it }
+    val iconBg = MaterialTheme.colorScheme.secondaryContainer.let { if (down) downFill(it) else it }
+    val iconTint = MaterialTheme.colorScheme.onSecondaryContainer.let { if (down) downInk(it) else it }
+    val titleColor = MaterialTheme.colorScheme.onSurface.let { if (down) downInk(it) else it }
+    val detailColor = MaterialTheme.colorScheme.onSurfaceVariant.let { if (down) downInk(it) else it }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
+            // Down wears the remote's solid quieter dress (design.md › Visual › Down).
+            .background(rowBg, RoundedCornerShape(16.dp))
             .then(
-                // Down wears the remote's one down dress: no fill, a dashed ring, the reason in words.
-                if (down) {
-                    Modifier.drawBehind {
-                        drawRoundRect(
-                            outline,
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx(), pathEffect = dash),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()),
-                        )
-                    }
-                } else {
-                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
-                },
-            )
-            .then(
-                // A row that only heads what follows (Gentle off's title over its durations) is
-                // information, not a disabled button: no click semantics (2026-10-27). A down
-                // row keeps its disabled button, since it is a control that is unavailable.
                 if (enabled || down) {
                     Modifier.combinedClickable(
                         enabled = enabled,
@@ -392,20 +464,20 @@ internal fun PowerRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(40.dp).then(if (down) Modifier else Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))),
+            Modifier.size(40.dp).background(iconBg, RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painterResource(icon),
                 contentDescription = null,
-                tint = if (down) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer,
+                tint = iconTint,
                 modifier = Modifier.size(22.dp),
             )
         }
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(action, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+            Text(name, style = MaterialTheme.typography.titleMedium, color = titleColor, maxLines = 1)
+            Text(action, style = MaterialTheme.typography.bodyMedium, color = detailColor, maxLines = 2)
         }
     }
 }
