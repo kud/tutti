@@ -527,15 +527,10 @@ fun RemoteScreen(
             transitionSpec = {
                 when {
                     reduced -> fadeIn(tween(Motion.SHORT)) togetherWith fadeOut(tween(Motion.SHORT))
-                    // Going home shouldn't perform: a plain cross-fade.
-                    !targetState -> fadeIn(tween(INPUT_BACK_MS)) togetherWith fadeOut(tween(INPUT_BACK_MS))
-                    // From the key: the view grows out of it (a stand-in for the shared-bounds morph).
-                    input.origin == InputOrigin.KEY ->
-                        (fadeIn(tween(Motion.MEDIUM)) + scaleIn(tween(Motion.MEDIUM, easing = Motion.Emphasized), initialScale = 0.92f)) togetherWith
-                            fadeOut(tween(Motion.FADE_OUT))
-                    // The TV opened it: no source key, so it rises.
-                    else -> (fadeIn(tween(Motion.MEDIUM)) + slideInVertically(tween(Motion.MEDIUM, easing = Motion.Emphasized)) { rise }) togetherWith
+                    targetState -> (fadeIn(tween(Motion.SHORT)) + slideInVertically(tween(Motion.SHORT, easing = Motion.Emphasized)) { rise }) togetherWith
                         fadeOut(tween(Motion.FADE_OUT))
+                    else -> fadeIn(tween(INPUT_BACK_MS)) togetherWith
+                        (fadeOut(tween(INPUT_BACK_MS)) + androidx.compose.animation.slideOutVertically(tween(INPUT_BACK_MS)) { rise })
                 }
             },
             label = "input view",
@@ -662,6 +657,22 @@ fun RemoteScreen(
                     LanBanner(
                         asks = !lanCantAsk,
                         onAllow = { askLanAccess() },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+
+                // A TV text field is still open while navigating on the Pad: offer a clean 1-tap jump back.
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = input.fieldWaiting,
+                    enter = fadeIn(tween(Motion.SHORT)),
+                    exit = fadeOut(tween(Motion.SHORT)),
+                ) {
+                    KeyboardReturnBanner(
+                        field = state.remote.ime,
+                        onOpen = {
+                            haptics.click()
+                            input = InputRules.keyboardKey(input)
+                        },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
@@ -1395,6 +1406,51 @@ private fun LanBanner(asks: Boolean, onAllow: () -> Unit, modifier: Modifier = M
             TextButton(onClick = onAllow, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(if (asks) R.string.conn_action_lan_allow else R.string.conn_action_lan_open_settings))
             }
+        }
+    }
+}
+
+/** Shown on the Remote/Pad while a TV text field is still open: 1-tap symmetric jump back to Keyboard. */
+@Composable
+private fun KeyboardReturnBanner(
+    field: io.kud.tutti.protocol.atv.ImeField?,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val title = field?.text?.takeIf { it.isNotBlank() }
+        ?: field?.label?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.keyboard_return_banner)
+    androidx.compose.material3.Surface(
+        onClick = onOpen,
+        shape = RoundedCornerShape(16.dp),
+        color = scheme.secondaryContainer,
+        contentColor = scheme.onSecondaryContainer,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_keyboard),
+                contentDescription = null,
+                tint = scheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.keyboard_show) + " →",
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSecondaryContainer,
+            )
         }
     }
 }
