@@ -45,10 +45,17 @@ class AtvRemote(
     deviceInfo: ClientDeviceInfo = ClientDeviceInfo(),
     /** Milliseconds on a clock that keeps counting while the phone sleeps. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Called once whenever the TV's [ImeStyle] is learnt from a live edit echo. */
+    private val onImeStyleLearnt: (ImeStyle) -> Unit = {},
 ) {
     private val session = RemoteSession(deviceInfo)
     private val mutableState = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = mutableState.asStateFlow()
+
+    /** Seeds the persisted [ImeStyle] for the configured TV so we never repeat an insert/replace trial on every launch. */
+    fun seedImeStyle(style: ImeStyle) {
+        mutableState.update { it.copy(imeStyle = style) }
+    }
 
     private val writeLock = Mutex()
 
@@ -115,11 +122,14 @@ class AtvRemote(
                         }
                         val stillHolding = synchronized(typing) { debounce.holding }
                         var replies: List<RemoteMessage> = emptyList()
+                        var learntStyle: ImeStyle? = null
                         mutableState.update { current ->
                             val step = session.reduce(current, message, now(), holding = stillHolding)
                             replies = step.replies
+                            learntStyle = if (current.imeStyle == ImeStyle.UNKNOWN && step.state.imeStyle != ImeStyle.UNKNOWN) step.state.imeStyle else null
                             step.state
                         }
+                        learntStyle?.let(onImeStyleLearnt)
                         imeWire.received(message, mutableState.value, now())
                         replies.forEach { write(conn, it) }
                         message.remote_voice_begin?.let { begin ->

@@ -156,32 +156,38 @@ fun InputView(
         mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     }
 
-    // Follow the TV only on TV-originated updates (tvVersion): our own debounced flushes and
-    // echoes never bump it, so typing, Backspace and Clear never snap back. Never while the
-    // phone keyboard is composing a word or within the recent-typing grace window for a shorter
-    // prefix echo: replacing the text under Gboard's composing region makes it commit the word
-    // again on top ("loups gagrousga").
+    // Once the user edits this field on the phone, the phone's text box is the single source of
+    // truth while the phone keyboard is up (or right after a local edit): TV echoes never yank the
+    // cursor, break Gboard composition, or undo spaces/backspaces/autocorrect. Only initial
+    // pre-filled text (before local edits), a genuinely new field, or a TV-side change while the
+    // phone keyboard is dismissed updates the field from the TV.
+    var userEdited by remember { mutableStateOf(false) }
+    var lastLabel by remember { mutableStateOf(field?.label.orEmpty()) }
     var lastLocalEditMs by remember { mutableStateOf(0L) }
     var lastTvVersion by remember { mutableIntStateOf(tvVersion) }
     LaunchedEffect(tvVersion) {
         if (tvVersion == lastTvVersion) return@LaunchedEffect
         lastTvVersion = tvVersion
         val current = field ?: return@LaunchedEffect
-        val recentStalePrefix = current.text.isNotEmpty() &&
-            value.text.startsWith(current.text) &&
-            android.os.SystemClock.uptimeMillis() - lastLocalEditMs < TV_ECHO_GRACE_MS
-        if (current.text != value.text && value.composition == null && !recentStalePrefix) {
+        val phoneOwnsField = userEdited &&
+            (imeVisible || android.os.SystemClock.uptimeMillis() - lastLocalEditMs < TV_ECHO_GRACE_MS)
+        if (!phoneOwnsField && current.text != value.text && value.composition == null) {
             value = TextFieldValue(current.text, TextRange(current.selectionEnd.coerceIn(0, current.text.length)))
+            lastLabel = current.label
         }
     }
-    // A new field took over in place: its text, the caret at the end, the keyboard stays up.
-    // Never yank the field mid-word when a re-announcement carries non-empty text while Gboard is
-    // actively composing; a genuinely new empty field still clears cleanly.
+    // A new field took over in place: adopt its text only when it is genuinely a new field
+    // (empty field like Email -> Password, a different field label, or before local edits).
+    // Never yank the field when a TV live-search re-announces the current field.
     LaunchedEffect(mode.handOvers) {
         if (mode.handOvers == 0) return@LaunchedEffect
         val text = field?.text.orEmpty()
-        if (text.isEmpty() || value.composition == null) {
+        val nextLabel = field?.label.orEmpty()
+        val labelChanged = nextLabel.isNotEmpty() && nextLabel != lastLabel
+        if (text.isEmpty() || !userEdited || labelChanged) {
             value = TextFieldValue(text, TextRange(text.length))
+            userEdited = false
+            lastLabel = nextLabel
             undo = null
             haptics.select()
         }
@@ -236,6 +242,7 @@ fun InputView(
     }
 
     fun replace(text: String) {
+        userEdited = true
         lastLocalEditMs = android.os.SystemClock.uptimeMillis()
         value = TextFieldValue(text, TextRange(text.length))
         onText(text)
@@ -297,6 +304,7 @@ fun InputView(
                 val changed = next.text != value.text
                 value = next
                 if (changed) {
+                    userEdited = true
                     lastLocalEditMs = android.os.SystemClock.uptimeMillis()
                     undo = null
                     onText(next.text)
@@ -671,5 +679,5 @@ private val MARK = 12.dp
 private val VOLUME_TAG_TOP = 72.dp
 private const val UNDO_MS = 4_000L
 private const val VOLUME_TAG_MS = 1_500L
-private const val TV_ECHO_GRACE_MS = 1_500L
+private const val TV_ECHO_GRACE_MS = 4_000L
 

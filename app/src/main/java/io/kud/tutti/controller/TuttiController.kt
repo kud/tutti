@@ -67,6 +67,7 @@ import io.kud.tutti.protocol.atv.AtvRemote
 import io.kud.tutti.protocol.atv.ClientDeviceInfo
 import io.kud.tutti.protocol.atv.HardwareKey
 import io.kud.tutti.protocol.atv.HoldLease
+import io.kud.tutti.protocol.atv.ImeStyle
 import io.kud.tutti.protocol.atv.KeyBacklog
 import io.kud.tutti.protocol.atv.KeyHold
 import io.kud.tutti.protocol.atv.KeyMap
@@ -202,7 +203,23 @@ class TuttiController @Inject constructor(
 
     private val theatre = TheatreClient(tcp, scope)
     // elapsedRealtime counts deep sleep: a session left over from before the screen went off is judged on it.
-    private val atv = AtvRemote(tls, scope, ClientDeviceInfo(model = "tutti", packageName = context.packageName), SystemClock::elapsedRealtime)
+    private val atv = AtvRemote(
+        connector = tls,
+        scope = scope,
+        deviceInfo = ClientDeviceInfo(model = "tutti", packageName = context.packageName),
+        clock = SystemClock::elapsedRealtime,
+        onImeStyleLearnt = { style -> remoteHost?.let { saveImeStyle(it, style) } },
+    )
+
+    private fun imeStylePrefs() = context.getSharedPreferences("ime_style", Context.MODE_PRIVATE)
+
+    private fun loadImeStyle(host: String): ImeStyle =
+        imeStylePrefs().getString(host, null)?.let { name -> ImeStyle.entries.firstOrNull { it.name == name } } ?: ImeStyle.UNKNOWN
+
+    private fun saveImeStyle(host: String, style: ImeStyle) {
+        if (style == ImeStyle.UNKNOWN) return
+        imeStylePrefs().edit().putString(host, style.name).apply()
+    }
 
     @Volatile private var psk: String? = null
 
@@ -1075,6 +1092,7 @@ class TuttiController @Inject constructor(
         // The newest trusted certificate first; a TV that answers with the other trusted one is followed ([TrustedPins.follow]).
         var pin: io.kud.tutti.protocol.net.CertificatePin = storedPin
         remoteHost = device.host
+        atv.seedImeStyle(loadImeStyle(device.host))
         var wait = MIN_BACKOFF_MS
         var handshakeFailures = 0
         var unreachable = 0
