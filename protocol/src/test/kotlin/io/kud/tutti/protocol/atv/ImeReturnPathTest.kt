@@ -252,4 +252,47 @@ class ImeReturnPathTest {
         assertEquals(3, step.messages.size)
         assertEquals(listOf("batma", "batm", "bat"), step.state.imeEchoes)
     }
+
+    @Test
+    fun `stale prefix show request with bumped counter never resets mid-word typing`() {
+        val h = PhoneHarness(session)
+        h.receive(keyInject("", field = 3), at = 0)
+        h.receive(showRequest("", field = 3), at = 10)
+        val initialShows = h.state.imeShows
+
+        h.type("loups ga", at = 100)
+        h.advanceTo(600)
+        h.receive(batchEdit("loups ga", field = 4), at = 650)
+
+        // User continues typing "loups garous" and flushes; TV answers "loups garous", then a
+        // delayed show_request with a bumped field counter carries the earlier prefix "loups ga".
+        h.type("loups garous", at = 700)
+        h.advanceTo(1_200)
+        h.receive(batchEdit("loups garous", field = 5), at = 1_250)
+        h.receive(showRequest("loups ga", field = 6), at = 1_300)
+
+        assertEquals(initialShows, h.state.imeShows, "stale prefix show_request is the same field")
+        assertEquals(0, h.handOvers, "must not hand over or reset phone text mid-word")
+        assertEquals("loups garous", h.phone)
+    }
+
+    @Test
+    fun `late duplicate prefix batch edit within grace window never snaps phone back`() {
+        val h = PhoneHarness(session)
+        h.receive(keyInject("", field = 3), at = 0)
+        h.type("loups ga", at = 100)
+        h.advanceTo(600)
+        h.receive(batchEdit("loups ga", field = 4), at = 650)
+
+        h.type("loups garous", at = 700)
+        h.advanceTo(1_200)
+        h.receive(batchEdit("loups garous", field = 5), at = 1_250)
+        val version = h.state.imeTvVersion
+
+        // Delayed duplicate echo of "loups ga" arrives right after typing finished.
+        h.receive(batchEdit("loups ga", field = 4), at = 1_350)
+        assertEquals(version, h.state.imeTvVersion, "stale prefix echo must not bump tvVersion")
+        assertEquals("loups garous", h.phone)
+    }
 }
+
