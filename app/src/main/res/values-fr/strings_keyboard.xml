@@ -18,4 +18,7 @@
     <string name="keyboard_undo">Annuler</string>
     <string name="keyboard_unreachable">%1$s injoignable</string>
     <string name="keyboard_volume">Volume %1$d</string>
+    <string name="keyboard_pad">Pad</string>
+    <string name="keyboard_tv_back">Retour TV</string>
+    <string name="keyboard_return_banner">Champ texte ouvert sur la TV</string>
 </resources>

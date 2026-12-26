@@ -253,14 +253,17 @@ fun InputView(
         if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) replace(join(value.text, spoken))
     }
 
+    fun leaveToRemote() {
+        keyboard?.hide()
+        onLeave()
+    }
+
     val label = field?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.keyboard_label_default)
 
     val header: @Composable (Modifier) -> Unit = { m ->
+        val scheme = MaterialTheme.colorScheme
         Row(m, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onLeave) {
-                Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.keyboard_back))
-            }
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
                 AnimatedContent(
                     targetState = label,
                     transitionSpec = { fadeIn(tween(Motion.SHORT)) togetherWith fadeOut(tween(Motion.SHORT)) },
@@ -269,6 +272,62 @@ fun InputView(
                     Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 StatusLine(phase, mode.sent, tvName, byKeys)
+            }
+            // Symmetric mode switch: shows Keyboard active and switches straight to the full Pad in one tap.
+            val padPress = rememberPressSource(PressStyle.KEY) { haptics.click() }
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(scheme.surfaceContainerHigh)
+                    .border(1.dp, scheme.outlineVariant, RoundedCornerShape(24.dp))
+                    .padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(scheme.primaryContainer)
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_keyboard),
+                        contentDescription = null,
+                        tint = scheme.onPrimaryContainer,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.keyboard_show),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onPrimaryContainer,
+                    )
+                }
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(
+                            interactionSource = padPress.interaction,
+                            indication = LocalIndication.current,
+                            onClickLabel = stringResource(R.string.keyboard_back),
+                        ) { leaveToRemote() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .semantics { contentDescription = resources.getString(R.string.keyboard_back) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_dpad),
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        stringResource(R.string.keyboard_pad),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = scheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -377,6 +436,7 @@ fun InputView(
         // The chips click on down, like every key; their command waits for release.
         val paste = rememberPressSource(PressStyle.ROW) { haptics.click() }
         val dictation = rememberPressSource(PressStyle.ROW) { haptics.click() }
+        val tvBack = rememberPressSource(PressStyle.ROW) { haptics.click() }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AssistChip(
                 enabled = typable,
@@ -402,6 +462,15 @@ fun InputView(
                 label = { Text(stringResource(R.string.keyboard_dictate)) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(18.dp)) },
             )
+            if (!imeVisible && phase != FieldPhase.CLOSED) {
+                AssistChip(
+                    enabled = true,
+                    interactionSource = tvBack.interaction,
+                    onClick = { onKey(V2Key.BACK) },
+                    label = { Text(stringResource(R.string.keyboard_tv_back)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_tv_back), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                )
+            }
         }
     }
 
@@ -413,6 +482,20 @@ fun InputView(
             interactionSource = press.interaction,
             modifier = m.height(BAR_HEIGHT),
         ) { Text(stringResource(R.string.keyboard_enter)) }
+    }
+
+    /** One-tap thumb-zone return to the full Remote/Pad (Touchpad, Gyro, Volume, Dock). */
+    val toPadButton: @Composable (Modifier) -> Unit = { m ->
+        val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
+        val desc = stringResource(R.string.keyboard_back)
+        FilledTonalButton(
+            onClick = ::leaveToRemote,
+            interactionSource = press.interaction,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+            modifier = m.height(BAR_HEIGHT).semantics { contentDescription = desc },
+        ) {
+            Icon(painterResource(R.drawable.ic_dpad), contentDescription = null, modifier = Modifier.size(20.dp))
+        }
     }
 
     val arrows: @Composable (Modifier) -> Unit = { m ->
@@ -450,7 +533,7 @@ fun InputView(
         Box(m, contentAlignment = Alignment.Center) {
             AnimatedVisibility(
                 visible = !imeVisible && phase != FieldPhase.CLOSED,
-                enter = if (reduced) fadeIn(tween(Motion.SHORT)) else fadeIn(tween(Motion.MEDIUM)) + scaleIn(tween(Motion.MEDIUM, easing = Motion.Emphasized), initialScale = 0.96f),
+                enter = if (reduced) fadeIn(tween(Motion.SHORT)) else fadeIn(tween(Motion.SHORT)) + scaleIn(tween(Motion.SHORT, easing = Motion.Emphasized), initialScale = 0.96f),
                 exit = if (reduced) fadeOut(tween(Motion.SHORT)) else fadeOut(tween(Motion.SHORT)) + scaleOut(tween(Motion.SHORT), targetScale = 0.96f),
             ) {
                 Pad(
@@ -481,12 +564,15 @@ fun InputView(
                 dpad(Modifier.weight(1f).fillMaxWidth())
                 if (imeVisible) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
+                        toPadButton(Modifier)
+                        Spacer(Modifier.width(8.dp))
                         arrows(Modifier.weight(1f))
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(8.dp))
                         enter(Modifier.width(ENTER_WIDTH))
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        toPadButton(Modifier)
                         showKeyboard(Modifier.weight(1f))
                         enter(Modifier.weight(1f))
                     }
@@ -496,15 +582,18 @@ fun InputView(
             // Landscape, keyboard up: two bands, so the field never sits under the keyboard.
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    header(Modifier.weight(0.4f))
-                    fieldBox(Modifier.weight(0.6f))
+                    header(Modifier.weight(0.45f))
+                    Spacer(Modifier.width(8.dp))
+                    fieldBox(Modifier.weight(0.55f))
                 }
                 Spacer(Modifier.weight(1f))
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
                     chips()
-                    Spacer(Modifier.width(16.dp))
-                    arrows(Modifier.weight(1f))
                     Spacer(Modifier.width(12.dp))
+                    toPadButton(Modifier)
+                    Spacer(Modifier.width(8.dp))
+                    arrows(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
                     enter(Modifier.width(ENTER_WIDTH))
                 }
             }
@@ -516,7 +605,8 @@ fun InputView(
                     Spacer(Modifier.height(8.dp))
                     chips()
                     Spacer(Modifier.weight(1f))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        toPadButton(Modifier)
                         showKeyboard(Modifier.weight(1f))
                         enter(Modifier.weight(1f))
                     }
