@@ -1,37 +1,36 @@
 # F-Droid submission
 
-Everything Erwann needs to open the merge request to [`fdroid/fdroiddata`](https://gitlab.com/fdroid/fdroiddata) from his own GitLab account. Background, anti-feature reasoning and the reproducibility design are in [`fdroid.md`](fdroid.md). Prepared on 2026-11-20 against fdroiddata's merge request template (`.gitlab/merge_request_templates/Default.md`), F-Droid's docs (from `fdroid/fdroid-website`, `_docs/`) and fdroidserver master.
+Everything Erwann needs to open the merge request to [`fdroid/fdroiddata`](https://gitlab.com/fdroid/fdroiddata) from his own GitLab account. Background, anti-feature reasoning and the reproducibility design are in [`fdroid.md`](fdroid.md). Prepared on 2026-11-20 against fdroiddata's merge request template (`.gitlab/merge_request_templates/Default.md`), F-Droid's docs (from `fdroid/fdroid-website`, `_docs/`) and fdroidserver master; the template and the inclusion policy were rechecked on 2026-12-22.
 
 ## Before the merge request
 
-The first F-Droid version is **0.3.2**, built reproducibly so F-Droid publishes the APK signed with tutti's release key. F-Droid's template is explicit: without reproducible builds "the apk will be signed with our key so you can't enable it later". 0.3.1 cannot be verified (no release-signed fdroid APK, and a dependency-metadata signing block fdroidserver rejects), so it is not submitted.
+The recipe below pins **0.3.3**, the latest final release, built reproducibly so F-Droid publishes the APK signed with tutti's release key. F-Droid's template is explicit: without reproducible builds "the apk will be signed with our key so you can't enable it later". If a newer final release exists on the day, pin that one instead ("Only the latest versions should be kept in the metadata before it's merged").
 
-0. **Wait until 2027-01-20.** F-Droid's inclusion policy, Quality Control point 6 (the one the template asks to "pay special attention" to): "The application should have been actively developed for at least 3 months", unless it has proven users, the author maintains other apps on F-Droid, or it is for an event. tutti's first commit is 2026-10-20, so the earliest submission that meets it is 2027-01-20. None of the exceptions holds yet. Opening the merge request earlier risks it being closed.
-1. **Merge** the reproducible-builds pull request (`fix/fdroid-reproducible-builds`): `dependenciesInfo` off, JDK 21 releases, `tutti-<version>-fdroid.apk` attached to final releases after an `apksigcopier compare` against a clean unsigned rebuild.
-2. **Tag `v0.3.2`** on that `main` (a final release, so it waits for Erwann's word). The release job must end green: if the fdroid APK does not reproduce, it fails before publishing.
-3. **Check the release** carries `tutti-0.3.2.apk`, `tutti-0.3.2-fdroid.apk` and the mapping, and that the fdroid APK is signed with the expected certificate:
+0. **Wait until 2027-05-03.** F-Droid's inclusion policy, Quality Control point 6: "The application should have been actively developed for at least 6 months in public", unless it has proven users, the author maintains other apps on F-Droid, or it is for an event. The rule was 3 months until 2026-12-10 ([fdroid-website!1682](https://gitlab.com/fdroid/fdroid-website/-/merge_requests/1682)), and the merge request template has repeated the 6 months in bold since 2026-12-14. Maintainers close early submissions on it. tutti went public on 2026-11-03 (0.2.3), so 2027-05-03 is the earliest date. None of the exceptions holds yet. Read the policy and the template again before submitting: the rule changed three times between October and December 2026.
+1. **Pick the release:** the latest final tag. Its GitHub release must carry `tutti-<version>.apk`, `tutti-<version>-fdroid.apk` and the mapping; the release job only publishes after the fdroid APK has reproduced. 0.3.3 does (checked 2026-12-22: versionCode 300399, built from `3bd88fc`, signed with the certificate below, no dependency-metadata block, no `REQUEST_INSTALL_PACKAGES`).
+2. **Check the certificate** of the fdroid APK:
    ```sh
-   apksigner verify --print-certs tutti-0.3.2-fdroid.apk | grep 'SHA-256'
+   apksigner verify --print-certs tutti-0.3.3-fdroid.apk | grep 'SHA-256'
    # expected: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
    ```
-4. **Get the commit hash** the recipe pins (the full hash, never the tag):
+3. **For a version newer than 0.3.3**, update versionName, versionCode, both `gradleprops`, `CurrentVersion`, `CurrentVersionCode` and the commit (the full hash, never the tag):
    ```sh
-   git fetch --tags && git rev-parse 'v0.3.2^{commit}'
+   git fetch --tags && git rev-parse 'v0.3.3^{commit}'
    ```
+   and check that the wrapper's Gradle version is in F-Droid's transparency log (`fdroid.md`, "Before submitting", item 3).
 
 ## `metadata/app.beansontoast.tutti.yml`
 
-Replace `V032_FULL_COMMIT_HASH` with the hash from step 4. The same file lives at [`docs/fdroid/app.beansontoast.tutti.yml`](fdroid/app.beansontoast.tutti.yml); `sed -i "s/V032_FULL_COMMIT_HASH/$(git -C <tutti> rev-parse 'v0.3.2^{commit}')/" metadata/app.beansontoast.tutti.yml` fills it in.
+The same file lives at [`docs/fdroid/app.beansontoast.tutti.yml`](fdroid/app.beansontoast.tutti.yml), ready to copy.
 
 ```yaml
 AntiFeatures:
   NonFreeAssets:
-    en-US: App buttons show third-party app logos and icons (some taken from 
-      Google Play) to identify the app a button opens; they are not under a free
-      licence.
-    fr-FR: Les boutons d’applis affichent des logos et icônes d’applis tierces 
-      (certains tirés de Google Play) pour reconnaître l’appli ouverte ; ils ne 
-      sont pas sous licence libre.
+    en-US: App buttons show third-party app logos and icons (some taken from Google
+      Play) to identify the app a button opens; they are not under a free licence.
+    fr-FR: Les boutons d’applis affichent des logos et icônes d’applis tierces (certains
+      tirés de Google Play) pour reconnaître l’appli ouverte ; ils ne sont pas sous
+      licence libre.
   NonFreeNet:
     en-US: 'Optional and off by default, each behind its own switch and all off under
       “Only free services”: Title details sends the IMDb id of what is playing to
@@ -44,8 +43,6 @@ AntiFeatures:
       récupérée auprès des hébergeurs d’images de YouTube, Google, TMDB ou Stremio.
       Les boutons Trakt, JustWatch et IMDb ouvrent ces sites quand on les touche.'
 Categories:
-  - Connectivity
-  - Multimedia
   - Remote Controller
 License: MIT
 AuthorName: Erwann Mest
@@ -60,9 +57,9 @@ Repo: https://github.com/kud/tutti.git
 Binaries: https://github.com/kud/tutti/releases/download/v%v/tutti-%v-fdroid.apk
 
 Builds:
-  - versionName: 0.3.2
-    versionCode: 300299
-    commit: V032_FULL_COMMIT_HASH
+  - versionName: 0.3.3
+    versionCode: 300399
+    commit: 3bd88fcdd64ec752226526bd6fe4154447f54bd0
     subdir: app
     sudo:
       - apt-get update
@@ -71,18 +68,18 @@ Builds:
     gradle:
       - fdroid
     gradleprops:
-      - tutti.versionName=0.3.2
-      - tutti.versionCode=300299
+      - tutti.versionName=0.3.3
+      - tutti.versionCode=300399
 
 AllowedAPKSigningKeys: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
 
 AutoUpdateMode: None
 UpdateCheckMode: None
-CurrentVersion: 0.3.2
-CurrentVersionCode: 300299
+CurrentVersion: 0.3.3
+CurrentVersionCode: 300399
 ```
 
-The two trailing spaces after "logos and icons (some taken from" and in the French lines are what `fdroid rewritemeta` writes; keep them. Before pushing, from the fdroiddata clone (fdroidserver installed, or its Docker image as in `fdroid.md`):
+`Remote Controller` is the only category: the template asks to avoid the wide ones. Before pushing, from the fdroiddata clone (fdroidserver installed, or its Docker image as in `fdroid.md`):
 
 ```sh
 fdroid readmeta
@@ -91,7 +88,7 @@ fdroid lint app.beansontoast.tutti
 fdroid build -v -l app.beansontoast.tutti   # downloads Binaries and compares
 ```
 
-These have not been run on this version of the recipe yet; the merge request's pipeline runs all of them.
+On 2026-12-22 `readmeta` and `lint` passed on this recipe with fdroidserver 2.4.6 and fdroiddata's own `config/`, and the file is what `rewritemeta` wrote. `fdroid build` has not been run; the merge request's pipeline runs all four.
 
 ## Merge request
 
@@ -135,7 +132,9 @@ I wrote it to stop depending on BRAVIA Connect, which needs a Sony account and t
 
 ### Policy
 
-* [x] The app complies with the [inclusion policy](https://f-droid.org/docs/Inclusion_Policy). _Pay special attention to Quality point 6._
+**Please check if the app meets all the policies before opening the MR**
+
+* [ ] The app complies with the [inclusion policy](https://f-droid.org/docs/Inclusion_Policy). **We require the app the be actively maintained for at least 6 month in public.** If the exceptions apply here, please declare that.
 * [x] The original app author has been notified (and does not oppose the inclusion). If you are not the author, please paste the link of the reply from the author.
   I am the author.
 * [x] The upstream app source code repo contains the app metadata in a [Fastlane](https://gitlab.com/snippets/1895688) or [Triple-T](https://gitlab.com/snippets/1901490) folder structure. The summary and description must be included and images, icon, and changelog should also be provided for better user experience. The `en-US` locale must be included.
@@ -176,8 +175,11 @@ I wrote it to stop depending on BRAVIA Connect, which needs a Sony account and t
 * [x] Only the latest versions should be kept in the metadata before it's merged. If you update the metadata, please replace the old versions with the new ones.
 * [x] Don't add any disabled versions in the metadata.
 * [x] The `commit` field should be the full hash. Please don't use tag or branch in commit.
+* [x] Choose exact categories from the [list](https://gitlab.com/fdroid/fdroiddata/-/blob/master/config/categories.yml). **Please avoid those wide categories if possible.** They'll be removed in the future.
 
 ### Pipeline
+
+**Please check the pipelines and the reports.**
 
 * [ ] All pipelines should pass.
 * [ ] All warnings and errors in the Reports tab should be fixed or explained.
@@ -194,7 +196,7 @@ The template's `Closes rfp#<RFP issue number>` line is dropped, as its own comme
 
 ## Ticking honestly
 
-Two boxes stay open on purpose. "Auto update" is explained in its line. "All pipelines should pass" and "Reports tab" can only be ticked once the pipeline has run: the `fdroid build` job is the first real build of tutti on F-Droid's server (AGP 9.5.1, Gradle 9.9.2, compileSdk 37). If it fails on the SDK platform, adding `prebuild: sdkmanager 'platforms;android-37'` to the build entry is the usual fix; the exact package name should be read from the failing log.
+Four boxes stay open on purpose. The inclusion policy one is ticked only once the 6 months in public are reached. "Auto update" is explained in its line. "All pipelines should pass" and "Reports tab" can only be ticked once the pipeline has run: the `fdroid build` job is the first real build of tutti on F-Droid's server (AGP 9.5.3, Gradle 9.9.4, compileSdk 37). If it fails on the SDK platform, adding `prebuild: sdkmanager 'platforms;android-37'` to the build entry is the usual fix; the exact package name should be read from the failing log.
 
 ## Donate field (not added)
 

@@ -1,11 +1,10 @@
 AntiFeatures:
   NonFreeAssets:
-    en-US: App buttons show third-party app logos and icons (some taken from 
-      Google Play) to identify the app a button opens; they are not under a free
-      licence.
-    fr-FR: Les boutons d’applis affichent des logos et icônes d’applis tierces 
-      (certains tirés de Google Play) pour reconnaître l’appli ouverte ; ils ne 
-      sont pas sous licence libre.
+    en-US: App buttons show third-party app logos and icons (some taken from Google
+      Play) to identify the app a button opens; they are not under a free licence.
+    fr-FR: Les boutons d’applis affichent des logos et icônes d’applis tierces (certains
+      tirés de Google Play) pour reconnaître l’appli ouverte ; ils ne sont pas sous
+      licence libre.
   NonFreeNet:
     en-US: 'Optional and off by default, each behind its own switch and all off under
       “Only free services”: Title details sends the IMDb id of what is playing to
@@ -18,8 +17,6 @@ AntiFeatures:
       récupérée auprès des hébergeurs d’images de YouTube, Google, TMDB ou Stremio.
       Les boutons Trakt, JustWatch et IMDb ouvrent ces sites quand on les touche.'
 Categories:
-  - Connectivity
-  - Multimedia
   - Remote Controller
 License: MIT
 AuthorName: Erwann Mest
@@ -34,9 +31,9 @@ Repo: https://github.com/kud/tutti.git
 Binaries: https://github.com/kud/tutti/releases/download/v%v/tutti-%v-fdroid.apk
 
 Builds:
-  - versionName: 0.3.2
-    versionCode: 300299
-    commit: V032_FULL_COMMIT_HASH
+  - versionName: 0.3.3
+    versionCode: 300399
+    commit: 3bd88fcdd64ec752226526bd6fe4154447f54bd0
     subdir: app
     sudo:
       - apt-get update
@@ -45,12 +42,12 @@ Builds:
     gradle:
       - fdroid
     gradleprops:
-      - tutti.versionName=0.3.2
-      - tutti.versionCode=300299
+      - tutti.versionName=0.3.3
+      - tutti.versionCode=300399
 
 AllowedAPKSigningKeys: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
 
 AutoUpdateMode: None
 UpdateCheckMode: None
-CurrentVersion: 0.3.2
-CurrentVersionCode: 300299
+CurrentVersion: 0.3.3
+CurrentVersionCode: 300399
