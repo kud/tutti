@@ -158,24 +158,33 @@ fun InputView(
 
     // Follow the TV only on TV-originated updates (tvVersion): our own debounced flushes and
     // echoes never bump it, so typing, Backspace and Clear never snap back. Never while the
-    // phone keyboard is composing a word: replacing the text under Gboard's composing region
-    // makes it commit the word again on top, which fed the "pphppph" loop.
+    // phone keyboard is composing a word or within the recent-typing grace window for a shorter
+    // prefix echo: replacing the text under Gboard's composing region makes it commit the word
+    // again on top ("loups gagrousga").
+    var lastLocalEditMs by remember { mutableStateOf(0L) }
     var lastTvVersion by remember { mutableIntStateOf(tvVersion) }
     LaunchedEffect(tvVersion) {
         if (tvVersion == lastTvVersion) return@LaunchedEffect
         lastTvVersion = tvVersion
         val current = field ?: return@LaunchedEffect
-        if (current.text != value.text && value.composition == null) {
+        val recentStalePrefix = current.text.isNotEmpty() &&
+            value.text.startsWith(current.text) &&
+            android.os.SystemClock.uptimeMillis() - lastLocalEditMs < TV_ECHO_GRACE_MS
+        if (current.text != value.text && value.composition == null && !recentStalePrefix) {
             value = TextFieldValue(current.text, TextRange(current.selectionEnd.coerceIn(0, current.text.length)))
         }
     }
     // A new field took over in place: its text, the caret at the end, the keyboard stays up.
+    // Never yank the field mid-word when a re-announcement carries non-empty text while Gboard is
+    // actively composing; a genuinely new empty field still clears cleanly.
     LaunchedEffect(mode.handOvers) {
         if (mode.handOvers == 0) return@LaunchedEffect
         val text = field?.text.orEmpty()
-        value = TextFieldValue(text, TextRange(text.length))
-        undo = null
-        haptics.select()
+        if (text.isEmpty() || value.composition == null) {
+            value = TextFieldValue(text, TextRange(text.length))
+            undo = null
+            haptics.select()
+        }
     }
     var lastPhase by remember { mutableStateOf<FieldPhase?>(null) }
     LaunchedEffect(phase) {
@@ -227,6 +236,7 @@ fun InputView(
     }
 
     fun replace(text: String) {
+        lastLocalEditMs = android.os.SystemClock.uptimeMillis()
         value = TextFieldValue(text, TextRange(text.length))
         onText(text)
     }
@@ -287,6 +297,7 @@ fun InputView(
                 val changed = next.text != value.text
                 value = next
                 if (changed) {
+                    lastLocalEditMs = android.os.SystemClock.uptimeMillis()
                     undo = null
                     onText(next.text)
                 }
@@ -660,3 +671,5 @@ private val MARK = 12.dp
 private val VOLUME_TAG_TOP = 72.dp
 private const val UNDO_MS = 4_000L
 private const val VOLUME_TAG_MS = 1_500L
+private const val TV_ECHO_GRACE_MS = 1_500L
+
