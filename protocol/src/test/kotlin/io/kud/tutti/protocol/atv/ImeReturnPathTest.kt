@@ -294,5 +294,107 @@ class ImeReturnPathTest {
         assertEquals(version, h.state.imeTvVersion, "stale prefix echo must not bump tvVersion")
         assertEquals("loups garous", h.phone)
     }
+
+    @Test
+    fun `delayed echo of pre-backspace word never snaps phone back or corrupts tvText`() {
+        val h = PhoneHarness(session)
+        h.state = h.state.copy(imeStyle = ImeStyle.INSERT)
+        h.receive(keyInject("", field = 3), at = 0)
+        h.type("loups", at = 100)
+        h.advanceTo(600)
+        h.receive(batchEdit("loups", field = 4), at = 650)
+
+        // User hits Backspace -> "loup", TV confirms "loup", then sends a delayed duplicate "loups".
+        h.type("loup", at = 700)
+        h.advanceTo(1_200)
+        h.receive(batchEdit("loup", field = 5), at = 1_250)
+        val version = h.state.imeTvVersion
+
+        h.receive(batchEdit("loups", field = 4), at = 1_400)
+        assertEquals(version, h.state.imeTvVersion, "pre-backspace echo must not bump tvVersion")
+        assertEquals("loup", h.phone)
+        assertEquals("loup", h.state.tvText, "tvText must remain accurate for subsequent INSERT deltas")
+    }
+
+    @Test
+    fun `delayed echo of pre-autocorrect word via batch edit or show request never snaps phone back`() {
+        val h = PhoneHarness(session)
+        h.state = h.state.copy(imeStyle = ImeStyle.INSERT)
+        h.receive(keyInject("", field = 3), at = 0)
+        h.receive(showRequest("", field = 3), at = 10)
+        val initialShows = h.state.imeShows
+
+        h.type("lpups", at = 100)
+        h.advanceTo(600)
+        h.receive(batchEdit("lpups", field = 4), at = 650)
+
+        // Gboard autocorrects "lpups" -> "loups".
+        h.type("loups", at = 700)
+        h.advanceTo(1_200)
+        h.receive(batchEdit("loups", field = 5), at = 1_250)
+        val version = h.state.imeTvVersion
+
+        // Stale echo of "lpups" arrives both as a batch edit and as a follow-up show_request.
+        h.receive(batchEdit("lpups", field = 4), at = 1_400)
+        h.receive(showRequest("lpups", field = 6), at = 1_450)
+        assertEquals(initialShows, h.state.imeShows)
+        assertEquals(version, h.state.imeTvVersion)
+        assertEquals("loups", h.phone)
+        assertEquals("loups", h.state.tvText)
+    }
+
+    @Test
+    fun `trailing-space trimmed echo drains imeEchoes cleanly and keeps phone space`() {
+        val h = PhoneHarness(session)
+        h.state = h.state.copy(imeStyle = ImeStyle.INSERT)
+        h.receive(keyInject("", field = 3), at = 0)
+        h.type("loups ", at = 100)
+        h.advanceTo(600)
+        val version = h.state.imeTvVersion
+
+        // TV trims the trailing space when echoing.
+        h.receive(batchEdit("loups", field = 4), at = 650)
+        assertEquals(version, h.state.imeTvVersion)
+        assertEquals("loups ", h.phone)
+        assertTrue(h.state.imeEchoes.isEmpty(), "normalized echo must drain imeEchoes cleanly")
+    }
+
+    @Test
+    fun `late echo of trial before never cancels trial or snaps phone back`() {
+        var state = session.reduce(RemoteState(ready = true, currentApp = "com.example.tv"), keyInject("loups")).state
+        state = session.type(state, "loups garous", now = 100).state
+        assertTrue(state.imeTrial != null)
+        // Simulate imeEchoes drained while trial is still awaiting verdict, and a late "loups" arrives.
+        state = state.copy(imeEchoes = emptyList())
+        val version = state.imeTvVersion
+
+        val after = session.reduce(state, batchEdit("loups", field = 4), now = 200).state
+        assertEquals(version, after.imeTvVersion)
+        assertEquals("loups garous", after.ime?.text)
+        assertTrue(after.imeTrial != null, "late echo of trial.before must keep trial alive")
+    }
+
+    @Test
+    fun `pre-seeded INSERT style sends only delta on second word with zero trial or deletes`() {
+        val h = PhoneHarness(session)
+        h.state = h.state.copy(imeStyle = ImeStyle.INSERT)
+        h.receive(keyInject("", field = 3), at = 0)
+
+        h.type("loups", at = 100)
+        h.advanceTo(600)
+        h.receive(batchEdit("loups", field = 4), at = 650)
+        h.sent.clear()
+
+        // Second word after pause: sends ONLY " garous" (no whole-string trial, no DEL keys).
+        h.type("loups garous", at = 700)
+        h.advanceTo(1_200)
+        assertNull(h.state.imeTrial)
+        assertEquals(1, h.sent.size)
+        assertEquals(
+            " garous",
+            h.sent.single().remote_ime_batch_edit?.edit_info?.single()?.text_field_status?.value_,
+        )
+    }
 }
+
 
