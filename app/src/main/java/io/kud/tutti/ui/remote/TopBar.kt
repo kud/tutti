@@ -71,7 +71,6 @@ fun TopBarOverflow(
     onMic: (() -> Unit)? = null,
     onKeyboard: (() -> Unit)? = null,
     onInput: (() -> Unit)? = null,
-    onSleepTimer: (() -> Unit)? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -120,17 +119,6 @@ fun TopBarOverflow(
                     modifier = Modifier.heightIn(min = 48.dp),
                 )
             }
-            if (onSleepTimer != null) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.gentle_off_menu)) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_bedtime), contentDescription = null) },
-                    onClick = {
-                        open = false
-                        onSleepTimer()
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                )
-            }
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.action_scenes)) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_scene), contentDescription = null) },
@@ -150,20 +138,21 @@ fun TopBarOverflow(
                 modifier = Modifier.heightIn(min = 48.dp),
             )
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.action_settings)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
-                onClick = {
-                    open = false
-                    onSettings()
-                },
-                modifier = Modifier.heightIn(min = 48.dp),
-            )
-            DropdownMenuItem(
                 text = { Text(stringResource(R.string.gestures_open)) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_help), contentDescription = null) },
                 onClick = {
                     open = false
                     onGestures()
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            )
+            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.action_settings)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_settings), contentDescription = null) },
+                onClick = {
+                    open = false
+                    onSettings()
                 },
                 modifier = Modifier.heightIn(min = 48.dp),
             )

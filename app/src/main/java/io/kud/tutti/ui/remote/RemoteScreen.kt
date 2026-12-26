@@ -605,7 +605,6 @@ fun RemoteScreen(
                         onMic = if (state.dock.holds(DockAction.Remote(RowButton.VOICE))) null else ({ sheet2 = RemoteSheet.VOICE }),
                         onKeyboard = if (state.dock.holds(DockAction.Remote(RowButton.KEYBOARD))) null else ({ input = InputRules.keyboardKey(input) }),
                         onInput = if (state.dock.holds(DockAction.Remote(RowButton.INPUT))) null else ({ sheet2 = RemoteSheet.INPUTS }),
-                        onSleepTimer = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
                         onScenes = onOpenScenes,
                         onEditDock = { onEditingChange(true) },
                         onSettings = onOpenSettings,
