@@ -34,6 +34,11 @@ class BrandMarksTest {
     @Test fun `the broadcasters' own packages wear the wrappers' marks`() {
         assertEquals(brandFace("com.sony.dtv.all4launcher")!!.drawable, brandFace("com.channel4.ondemand")!!.drawable)
         assertEquals(brandFace("com.sony.dtv.itvlauncher")!!.drawable, brandFace("air.ITVMobilePlayer")!!.drawable)
+        assertEquals(brandFace("com.sony.dtv.my5launcher")!!.drawable, brandFace("com.channel5.my5")!!.drawable)
+        assertEquals(brandFace("com.sony.dtv.iplayerlauncher")!!.drawable, brandFace("bbc.iplayer.android")!!.drawable)
+        assertEquals(brandFace("com.sony.dtv.soundslauncher")!!.drawable, brandFace("uk.co.bbc.sounds")!!.drawable)
+        assertEquals(brandFace("com.sony.dtv.ardlauncher")!!.drawable, brandFace("de.swr.avp.ard.tv")!!.drawable)
+        assertEquals(brandFace("com.apple.atve.sony.appletv")!!.drawable, brandFace("com.apple.atve.androidtv.appletv")!!.drawable)
     }
 
     @Test fun `matching is by package, never by a tv-only app's title`() {
