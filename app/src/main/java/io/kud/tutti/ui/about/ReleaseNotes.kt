@@ -40,6 +40,26 @@ data class Release(
 }
 
 object ReleaseNotes {
+    private val v0_3_5 = Release(
+        version = AppVersion(0, 3, 5, null),
+        headline = R.string.whats_new_0_3_5_headline,
+        new = listOf(
+            ReleaseNote(R.drawable.ic_keyboard, R.string.whats_new_0_3_5_ime_pad, R.string.whats_new_0_3_5_ime_pad_detail),
+            ReleaseNote(R.drawable.ic_bedtime, R.string.whats_new_0_3_5_time_picker, R.string.whats_new_0_3_5_time_picker_detail),
+            ReleaseNote(R.drawable.ic_settings, R.string.whats_new_0_3_5_bluetooth, R.string.whats_new_0_3_5_bluetooth_detail),
+        ),
+        better = listOf(
+            ReleaseNote(R.drawable.ic_apps, R.string.whats_new_0_3_5_menu, R.string.whats_new_0_3_5_menu_detail),
+            ReleaseNote(R.drawable.ic_volume_up, R.string.whats_new_0_3_5_bar, R.string.whats_new_0_3_5_bar_detail),
+            ReleaseNote(R.drawable.ic_dpad, R.string.whats_new_0_3_5_hid, R.string.whats_new_0_3_5_hid_detail),
+        ),
+        fixed = listOf(
+            ReleaseNote(R.drawable.ic_keyboard, R.string.whats_new_0_3_5_typing, R.string.whats_new_0_3_5_typing_detail),
+            ReleaseNote(R.drawable.ic_lock, R.string.whats_new_0_3_5_cec_cap, R.string.whats_new_0_3_5_cec_cap_detail),
+            ReleaseNote(R.drawable.ic_movie, R.string.whats_new_0_3_5_cast, R.string.whats_new_0_3_5_cast_detail),
+        ),
+    )
+
     private val v0_3_1 = Release(
         version = AppVersion(0, 3, 1, null),
         headline = R.string.whats_new_0_3_1_headline,
@@ -94,7 +114,7 @@ object ReleaseNotes {
     )
 
     /** Newest first. A release joins the top of the list, with its `docs/releases` file. */
-    val all: List<Release> = listOf(v0_3_1, v0_3_0)
+    val all: List<Release> = listOf(v0_3_5, v0_3_1, v0_3_0)
 
     val latest: Release get() = all.first()
 

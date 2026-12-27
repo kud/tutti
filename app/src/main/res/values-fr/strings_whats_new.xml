@@ -78,4 +78,25 @@
     <string name="whats_new_0_3_1_wifi_detail">Quand le Wi-Fi flanche un instant, tutti y reste au lieu de chercher la TV par les données mobiles et de perdre le lien.</string>
     <string name="whats_new_0_3_1_inputs">Une icône pour chaque entrée</string>
     <string name="whats_new_0_3_1_inputs_detail">La liste des entrées montre chacune avec son icône.</string>
+
+    <!-- 0.3.5 -->
+    <string name="whats_new_0_3_5_headline">Saisie TV plus fluide avec bascule Clavier ↔ Pavé, extinction à heure précise, détection plus fiable de la barre et correctifs Cast &amp; Bluetooth.</string>
+    <string name="whats_new_0_3_5_ime_pad">Bascule Clavier ↔ Pavé</string>
+    <string name="whats_new_0_3_5_ime_pad_detail">Passez du clavier au pavé directionnel grâce au bouton Pavé à portée de pouce, puis revenez au clavier d’un geste depuis la bannière.</string>
+    <string name="whats_new_0_3_5_time_picker">Extinction à heure précise</string>
+    <string name="whats_new_0_3_5_time_picker_detail">Programmez l’extinction de la TV et de la barre de son à une heure exacte grâce au sélecteur d’heure assorti au thème.</string>
+    <string name="whats_new_0_3_5_bluetooth">Bluetooth de la TV</string>
+    <string name="whats_new_0_3_5_bluetooth_detail">Activez ou coupez le Bluetooth de la TV et déconnectez les appareils appairés directement depuis tutti.</string>
+    <string name="whats_new_0_3_5_menu">Menu allégé</string>
+    <string name="whats_new_0_3_5_menu_detail">Présentation clarifiée avec Gestes juste au-dessus des Réglages, ancrés en bas du menu.</string>
+    <string name="whats_new_0_3_5_bar">Détection plus fiable de la barre</string>
+    <string name="whats_new_0_3_5_bar_detail">tutti vérifie que la barre répond réellement avant de l’afficher en ligne et bascule sur le volume TV CEC lorsqu’elle est hors ligne.</string>
+    <string name="whats_new_0_3_5_hid">Pavé Bluetooth plus stable</string>
+    <string name="whats_new_0_3_5_hid_detail">Garde une hauteur de pavé constante et fiabilise la reconnexion HID pour piloter l’ordinateur à l’écran.</string>
+    <string name="whats_new_0_3_5_typing">Saisie sur la TV</string>
+    <string name="whats_new_0_3_5_typing_detail">Met fin aux boucles d’écho de la TV qui gênaient la saisie et mémorise le style de clavier de chaque TV d’une session à l’autre.</string>
+    <string name="whats_new_0_3_5_cec_cap">Limite de volume en TV CEC</string>
+    <string name="whats_new_0_3_5_cec_cap_detail">Bloque la montée du volume TV CEC lorsqu’une limite de volume est active, pas uniquement sur la barre de son.</string>
+    <string name="whats_new_0_3_5_cast">Métadonnées Cast, pochettes et icônes</string>
+    <string name="whats_new_0_3_5_cast_detail">Stabilise les métadonnées Nuvio/Cast et les affiches Cinemeta, corrige la lecture des icônes DIAL et supprime les faux états prêts Cast et erreurs REST.</string>
 </resources>
