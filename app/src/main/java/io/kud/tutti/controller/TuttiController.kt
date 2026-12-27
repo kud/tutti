@@ -1841,6 +1841,9 @@ class TuttiController @Inject constructor(
     /** Leaving the keyboard: text still held by the debounce goes to the TV now. */
     fun flushText() = atv.flushTyping()
 
+    /** Clears a stale remembered TV text field when the user navigates away on the remote. */
+    fun dismissTextField() = atv.dismissField()
+
     // region voice
 
     private val mic = VoiceCapture(context)

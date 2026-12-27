@@ -476,35 +476,39 @@ fun InputView(
                             if (value.text.isEmpty()) {
                                 Text(
                                     placeholderText,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = scheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = scheme.onSurfaceVariant.copy(alpha = 0.48f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             inner()
                         }
-                        if (typable && value.text.isNotEmpty()) {
-                            Spacer(Modifier.width(8.dp))
-                            Box(
-                                Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(scheme.surfaceContainerHighest)
-                                    .clickable {
-                                        haptics.click()
-                                        undo = value.text
-                                        replace("")
-                                    }
-                                    .semantics { contentDescription = resources.getString(R.string.keyboard_clear) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_close),
-                                    contentDescription = null,
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                        Spacer(Modifier.width(8.dp))
+                        // Always reserve the 36 dp Clear slot so typing the first character or
+                        // clearing never shifts the text width or card height.
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            if (typable && value.text.isNotEmpty()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(scheme.surfaceContainerHighest)
+                                        .clickable {
+                                            haptics.click()
+                                            undo = value.text
+                                            replace("")
+                                        }
+                                        .semantics { contentDescription = resources.getString(R.string.keyboard_clear) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_close),
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
                             }
                         }
                     }
