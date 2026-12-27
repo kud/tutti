@@ -78,7 +78,6 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
@@ -150,23 +149,11 @@ fun RemoteScreen(
     var picker by remember { mutableStateOf<PickerTarget?>(null) }
     var sheet2 by remember { mutableStateOf<RemoteSheet?>(null) }
     var powerSheet by remember { mutableStateOf(false) }
-    var powerGreeting by remember { mutableStateOf<PowerGreeting?>(null) }
-    var lastGreetingLine by remember { mutableStateOf<String?>(null) }
-    var greetingSeq by remember { mutableStateOf(0L) }
-    val helloLines = stringArrayResource(R.array.power_hello_lines).toList()
-    val byeLines = stringArrayResource(R.array.power_bye_lines).toList()
-    val barHelloLine = stringResource(R.string.power_bar_hello)
-    val barByeLine = stringResource(R.string.power_bar_bye)
-    fun greetPower(powerTarget: PowerTarget, on: Boolean) {
-        val line = pickPowerGreeting(
-            target = powerTarget,
-            lines = if (on) helloLines else byeLines,
-            barLine = if (on) barHelloLine else barByeLine,
-            lastLine = lastGreetingLine,
-        )
-        lastGreetingLine = line
-        greetingSeq += 1L
-        powerGreeting = PowerGreeting(id = greetingSeq, on = on, target = powerTarget, line = line)
+    var powerPulse by remember { mutableStateOf<PowerPulse?>(null) }
+    var powerPulseSeq by remember { mutableStateOf(0L) }
+    fun pulsePower(on: Boolean) {
+        powerPulseSeq += 1L
+        powerPulse = PowerPulse(id = powerPulseSeq, on = on)
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     // The gentle switch-off timer: its end, and a clock that ticks while one runs or the Power sheet is open.
@@ -589,7 +576,6 @@ fun RemoteScreen(
                 )
                 return@AnimatedContent
             }
-            Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -653,8 +639,7 @@ fun RemoteScreen(
                             contentDescription = stringResource(if (state.waking) R.string.power_waking else R.string.action_power),
                             onClick = {
                                 if (state.devices.tv != null || state.devices.bar != null) {
-                                    val shortTarget = if (state.devices.tv != null) PowerTarget.TV else PowerTarget.BAR
-                                    greetPower(shortTarget, on = shortPowered != true)
+                                    pulsePower(on = shortPowered != true)
                                 }
                                 controller.power()
                             },
@@ -678,6 +663,7 @@ fun RemoteScreen(
                                 shortPowered?.let { stringResource(if (it) R.string.toggle_state_on else R.string.toggle_state_off) },
                                 powerTimerLabel,
                             ),
+                            iconContent = { tint -> PowerMorphIcon(pulse = powerPulse, tint = tint) },
                         )
                         // Box scope inside a Row: the plain overload, named, so the Row's one isn't picked.
                         androidx.compose.animation.AnimatedVisibility(
@@ -972,17 +958,6 @@ fun RemoteScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            PowerGreetingOverlay(
-                greeting = powerGreeting,
-                onFinished = { finishedId ->
-                    if (powerGreeting?.id == finishedId) powerGreeting = null
-                },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 68.dp),
-            )
-            }
         }
     }
 
@@ -1088,7 +1063,7 @@ fun RemoteScreen(
             ),
             onChoose = { choice ->
                 haptics.select()
-                greetPower(choice.target, choice.on)
+                pulsePower(choice.on)
                 controller.power(choice.target, choice.on)
                 powerSheet = false
             },
