@@ -131,7 +131,13 @@ class AtvRemote(
                         }
                         learntStyle?.let(onImeStyleLearnt)
                         imeWire.received(message, mutableState.value, now())
-                        replies.forEach { write(conn, it) }
+                        val (keyReplies, immediateReplies) = replies.partition { it.remote_key_inject != null }
+                        immediateReplies.forEach { write(conn, it) }
+                        if (keyReplies.isNotEmpty()) {
+                            synchronized(typing) { typing.addAll(keyReplies) }
+                            scope.launch { drainTyping() }
+                            watchAnswer()
+                        }
                         message.remote_voice_begin?.let { begin ->
                             voiceStep { VoiceSession.begin(it, begin.session_id, now()) }
                         }
@@ -247,7 +253,9 @@ class AtvRemote(
     suspend fun sendKey(keyCode: Int, direction: KeyDirection = KeyDirection.SHORT): Boolean {
         val message = RemoteMessages.key(keyCode, direction) ?: return false
         if (keyCode == V2Key.ENTER || keyCode == V2Key.NUMPAD_ENTER) beforeEnter()
-        return send(message)
+        val ok = send(message)
+        if (ok) mutableState.update { session.onKeySent(it, keyCode) }
+        return ok
     }
 
     /**
@@ -281,12 +289,22 @@ class AtvRemote(
 
     /**
      * The phone field's whole text, on every change. Held while typing goes on and sent as one
-     * change [TYPE_QUIET_MS] after the last keystroke ([TypeDebounce]); Enter, leaving the
-     * keyboard ([flushTyping]) and the TV changing field send it at once. Returns the characters
-     * the TV can't be sent by key presses, named as they are typed (a dry run on the current state).
+     * change [TYPE_QUIET_MS] after the last keystroke ([TypeDebounce]); an explicit Clear (`""`),
+     * Enter, leaving the keyboard ([flushTyping]) and the TV changing field send it at once.
+     * Returns the characters the TV can't be sent by key presses, named as they are typed (a dry
+     * run on the current state).
      */
     fun type(text: String): List<Char> {
         val now = now()
+        if (text.isEmpty()) {
+            debounceJob?.cancel()
+            debounceJob = null
+            synchronized(typing) {
+                named.clear()
+                debounce.flush()
+            }
+            return typeNow("")
+        }
         val dropped = synchronized(typing) {
             val immediate = debounce.typed(text, now)
             if (immediate != null) return typeNow(immediate)
@@ -330,9 +348,17 @@ class AtvRemote(
 
     private suspend fun drainTyping() {
         typingLock.withLock {
+            var lastKeyCode: Int? = null
             while (true) {
                 val next = synchronized(typing) { typing.removeFirstOrNull() } ?: break
+                val code = next.remote_key_inject?.key_code?.value
+                // Pace consecutive DEL / post-MOVE_END keys so Android TV's InputDispatcher never
+                // drops rapid deletes during a Clear. Single letters and batch edits stay unpaced.
+                if (code == V2Key.DEL && (lastKeyCode == V2Key.DEL || lastKeyCode == V2Key.MOVE_END)) {
+                    delay(RemoteSession.DEL_PACE_MS)
+                }
                 send(next)
+                lastKeyCode = code
             }
         }
     }
@@ -429,11 +455,11 @@ class AtvRemote(
         const val TYPE_QUIET_MS = 500L
 
         /**
-         * Silence that marks a session dead: two of the TV's ~5 s pings missed, with margin. Only
-         * checked at a key or on coming back, never by a timer, since nothing on the wire proves
-         * the pings hold in every TV state.
+         * Silence that marks a session dead: sits just past the socket read timeout (25 s) so an
+         * awake TV pausing pings under load is never self-killed on a key press, while a phone
+         * waking from deep sleep drops its dead socket at once.
          */
-        const val STALE_MS = 12_000L
+        const val STALE_MS = 26_000L
         private const val VOICE_TICK_MS = 250L
     }
 }

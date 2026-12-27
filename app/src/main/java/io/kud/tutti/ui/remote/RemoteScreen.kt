@@ -681,22 +681,6 @@ fun RemoteScreen(
                     )
                 }
 
-                // A TV text field is still open while navigating on the Pad: offer a clean 1-tap jump back.
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = input.fieldWaiting,
-                    enter = fadeIn(tween(Motion.SHORT)),
-                    exit = fadeOut(tween(Motion.SHORT)),
-                ) {
-                    KeyboardReturnBanner(
-                        field = state.remote.ime,
-                        onOpen = {
-                            haptics.click()
-                            input = InputRules.keyboardKey(input)
-                        },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-
                 if (layout.scenes) {
                     SceneStrip(
                         scenes = state.scenes,
@@ -829,6 +813,10 @@ fun RemoteScreen(
                                 volumeCap = state.volumeCap,
                                 volumeLandmarks = state.volumeLandmarks,
                                 switchOnLeft = layout.hand.switchOnLeft,
+                                keyboardWaiting = input.fieldWaiting,
+                                onOpenKeyboard = {
+                                    input = InputRules.keyboardKey(input)
+                                },
                                 modifier = m
                                     .semantics { traversalIndex = 0f }
                                     // A swipe from the pad's outer edge steps rather than going back.
@@ -1426,51 +1414,6 @@ private fun LanBanner(asks: Boolean, onAllow: () -> Unit, modifier: Modifier = M
             TextButton(onClick = onAllow, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(if (asks) R.string.conn_action_lan_allow else R.string.conn_action_lan_open_settings))
             }
-        }
-    }
-}
-
-/** Shown on the Remote/Pad while a TV text field is still open: 1-tap symmetric jump back to Keyboard. */
-@Composable
-private fun KeyboardReturnBanner(
-    field: io.kud.tutti.protocol.atv.ImeField?,
-    onOpen: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val title = field?.text?.takeIf { it.isNotBlank() }
-        ?: field?.label?.takeIf { it.isNotBlank() }
-        ?: stringResource(R.string.keyboard_return_banner)
-    androidx.compose.material3.Surface(
-        onClick = onOpen,
-        shape = RoundedCornerShape(16.dp),
-        color = scheme.secondaryContainer,
-        contentColor = scheme.onSecondaryContainer,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                painterResource(R.drawable.ic_keyboard),
-                contentDescription = null,
-                tint = scheme.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = stringResource(R.string.keyboard_show) + " →",
-                style = MaterialTheme.typography.labelLarge,
-                color = scheme.onSecondaryContainer,
-            )
         }
     }
 }
