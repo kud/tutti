@@ -52,7 +52,7 @@ Fetched with `npm pack simple-icons@16.36.0` from registry.npmjs.org. These apps
 | ITVX | `itvx` | `brand_itvx` | `#DEEB52` | `com.sony.dtv.itvlauncher` | https://www.itvmedia.co.uk | none listed |
 | LocalSend | `localsend` | `brand_localsend` | `#008080` | `org.localsend.localsend_app` | https://github.com/localsend/localsend/blob/f57cae55616e6d2f0ab20cad41e0697cba7885e5/app/assets/img/logo-512.png | none listed |
 
-Not in Simple Icons 16.36.0: BBC iPlayer, BBC Sounds (no `bbc*` slug), Channel 5 / My5, YouView, Nuvio, My BRAVIA. BBC iPlayer, BBC Sounds and 5 now wear their Play Store icons, by their Android TV packages ("More Play icons" below); if the BRAVIA lists one under a Sony wrapper (`com.sony.dtv.<name>launcher`, as it does Channel 4 and ITVX), it keeps its letter until the diagnostic names that package. Still a letter: YouView and Nuvio (no TV listing confirmed), My BRAVIA (no package named yet; Sony's wordmark is Sony's, not the app's). Play Games has no Simple Icons slug either and wears a symbol (below).
+Not in Simple Icons 16.36.0: BBC iPlayer, BBC Sounds (no `bbc*` slug), Channel 5 / My5, YouView, Nuvio, My BRAVIA. BBC iPlayer, BBC Sounds, 5 and ARD now wear their Play Store icons under both their Android TV packages ("More Play icons" below) and Sony's BRAVIA launcher wrappers (`com.sony.dtv.my5launcher`, `com.sony.dtv.iplayerlauncher`, `com.sony.dtv.soundslauncher`, `com.sony.dtv.ardlauncher`), and Sony's preinstalled Apple TV (`com.apple.atve.sony.appletv`) wears the Apple TV mark. Still a letter: Nuvio (no TV listing icon confirmed) and My BRAVIA (no package named yet; Sony's wordmark is Sony's, not the app's). Play Games and YouView wear symbols (below).
 
 ## Name fallback
 
@@ -67,13 +67,18 @@ Sony's and Google's system apps have no free mark. Rather than a letter that say
 | BRAVIA notifications | `com.sony.dtv.notificationcenter` | `ic_notifications` (new) |
 | Help | `com.sony.dtv.smarthelp` | `ic_help` |
 | Eco dashboard | `com.sony.dtv.ecodashboard` | `ic_bolt` |
+| Media Player | `com.sony.dtv.smartmediaapp` | `ic_movie` |
+| Music | `com.sony.dtv.osat.music` | `ic_music` |
+| Timers & Clock | `com.sony.dtv.timers` | `ic_clock` |
+| AirPlay & HomeKit | `com.sony.dtv.airplayapp` | `ic_airplay` |
+| Live TV / YouView | `com.sony.dtv.tvx`, `com.youview.poa`, `com.sony.dtv.youview` | `ic_tv` |
 | Browser (Vewd) | `com.vewd.core.browser` | `ic_language` (new) |
 | File explorer | `com.cxinventor.file.explorer` | `ic_folder` (new) |
 | Play Games | `com.google.android.play.games` | `ic_game` |
 
 Calman for BRAVIA (`com.sony.dtv.calibrationmonitor`) wore `ic_tune` until 2026-11-06; it is on Google Play, so it now wears its Play Store icon (below).
 
-Left as a letter, deliberately: apps whose package no diagnostic has named yet (My BRAVIA, Music, Media Player), and Sony packages whose purpose is a guess (`livingfit`, `promos`, `smartmediaapp`, `osat.music.toast`). A symbol that names the wrong kind is worse than a letter.
+Left as a letter, deliberately: apps whose package no diagnostic has named yet (My BRAVIA), and Sony packages whose purpose is a guess (`livingfit`, `promos`). A symbol that names the wrong kind is worse than a letter.
 
 ## Not in Simple Icons
 
