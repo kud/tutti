@@ -92,10 +92,11 @@ fun SceneStrip(
      * refused with a bump and the chip nudged; its menu's Edit and Pin stay.
      */
     downReason: @Composable (io.kud.tutti.protocol.scenes.Scene) -> String? = { null },
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
     LazyRow(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = 16.dp),
+        contentPadding = PaddingValues(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(scenes, key = { it.scene.id }) { ui ->

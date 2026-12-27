@@ -458,6 +458,7 @@ fun TuttiApp(
                                     if (action == DashAction.PAIR_TV) controller.resetPairing()
                                     push(SettingsRoutes.dashAction(action))
                                 },
+                                hasUpdate = updateCue.newer != null,
                             )
                             is Screen.SettingsPage -> SettingsPageScreen(
                                 category = screen.category,

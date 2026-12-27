@@ -247,4 +247,14 @@ class PadLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `phones in landscape use the two-column layout while portrait phones and tall tablets stay stacked`() {
+        assertTrue(isLandscapeRemote(widthDp = 915f, heightDp = 412f))
+        assertTrue(isLandscapeRemote(widthDp = 780f, heightDp = 360f))
+        assertTrue(!isLandscapeRemote(widthDp = 412f, heightDp = 915f))
+        assertTrue(!isLandscapeRemote(widthDp = 390f, heightDp = 844f))
+        assertTrue(!isLandscapeRemote(widthDp = 1024f, heightDp = 768f))
+        assertTrue(!isLandscapeRemote(widthDp = 500f, heightDp = 400f))
+    }
 }

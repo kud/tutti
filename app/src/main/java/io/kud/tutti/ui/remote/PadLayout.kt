@@ -175,3 +175,15 @@ internal fun padEdgeExclusion(width: Float, height: Float, edgeOnRight: Boolean,
 /** The back-gesture band: wide enough to cover the system's edge zone past the 16 dp margin, and under the 200 dp budget. */
 internal const val PAD_EXCLUSION_STRIP = 32f
 internal const val PAD_EXCLUSION_TALL = 180f
+
+/**
+ * True when the remote should switch to its two-column landscape layout (phone held sideways):
+ * wide enough for two comfortable halves and too short vertically to stack top bar, scenes,
+ * pad/rail, dock and the Sound sheet peek without crushing the pad.
+ */
+internal fun isLandscapeRemote(widthDp: Float, heightDp: Float): Boolean =
+    widthDp > heightDp && heightDp < LANDSCAPE_MAX_HEIGHT_DP && widthDp >= LANDSCAPE_MIN_WIDTH_DP
+
+internal const val LANDSCAPE_MAX_HEIGHT_DP = 520f
+internal const val LANDSCAPE_MIN_WIDTH_DP = 560f
+

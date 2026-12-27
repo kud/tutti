@@ -10,21 +10,27 @@ import io.kud.tutti.platform.bluetooth.HidLink
 import io.kud.tutti.platform.bluetooth.HidSupport
 
 import android.content.Intent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,9 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -75,6 +79,8 @@ import io.kud.tutti.ui.common.AppIcon
 import io.kud.tutti.ui.common.OptionsRow
 import io.kud.tutti.ui.common.OpensChevron
 import io.kud.tutti.ui.common.ProblemNote
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import io.kud.tutti.ui.common.SettingsGroup
 import io.kud.tutti.ui.common.SettingsRow
 import io.kud.tutti.ui.common.SwitchRow
@@ -114,6 +120,7 @@ fun SettingsScreen(
     onOpen: (SettingsCategory) -> Unit,
     onTile: (DashTile) -> Unit = {},
     onDashAction: (DashAction) -> Unit = {},
+    hasUpdate: Boolean = false,
 ) {
     val targets = rememberTargets()
     val targetState = targets?.state?.collectAsStateWithLifecycle()?.value ?: io.kud.tutti.controller.TargetState()
@@ -126,7 +133,16 @@ fun SettingsScreen(
             now = System.currentTimeMillis(),
         ),
     )
-    SettingsFrame(stringResource(R.string.settings_title), onBack) {
+    SettingsFrame(
+        title = stringResource(R.string.settings_title),
+        onBack = onBack,
+        actions = {
+            TuttiAboutAction(
+                hasUpdate = hasUpdate,
+                onClick = { onOpen(SettingsCategory.ABOUT) },
+            )
+        },
+    ) {
         Dashboard(tiles, onTile = onTile, onAction = onDashAction, modifier = Modifier.padding(top = 8.dp))
         for ((section, categories) in SettingsMenu.sections) SettingsGroup(sectionTitle(section)) {
             for (category in categories) {
@@ -139,6 +155,45 @@ fun SettingsScreen(
                     enabled = category != SettingsCategory.TV || state.devices.tv != null,
                     onClick = { onOpen(category) },
                     trailing = { OpensChevron() },
+                )
+            }
+        }
+    }
+}
+
+/** Quiet Tutti monogram in the top-right corner of Settings: a signature and 1-tap shortcut to About. */
+@Composable
+private fun TuttiAboutAction(hasUpdate: Boolean, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.padding(end = 6.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(scheme.surfaceContainerHigh)
+                    .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.4f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_tutti_mark),
+                    contentDescription = stringResource(R.string.about_entry),
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            if (hasUpdate) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 1.dp, y = (-1).dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary)
+                        .border(1.5.dp, scheme.background, CircleShape),
                 )
             }
         }
@@ -191,7 +246,12 @@ fun SettingsPageScreen(
 /** What every Settings screen shares: the top bar whose arrow goes back one level, and the scroll. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsFrame(title: String, onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+private fun SettingsFrame(
+    title: String,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -202,6 +262,7 @@ private fun SettingsFrame(title: String, onBack: () -> Unit, content: @Composabl
                         Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.action_back))
                     }
                 },
+                actions = actions,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -627,31 +688,25 @@ fun LinkRow(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeRow(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
     SettingsRow(
         title = stringResource(R.string.settings_theme),
         icon = R.drawable.ic_contrast,
         footer = {
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                ThemeMode.entries.forEachIndexed { index, entry ->
-                    SegmentedButton(
+            SegmentedTrack(Modifier.padding(top = 8.dp)) {
+                ThemeMode.entries.forEach { entry ->
+                    SegmentedOption(
+                        label = stringResource(
+                            when (entry) {
+                                ThemeMode.SYSTEM -> R.string.settings_theme_system
+                                ThemeMode.LIGHT -> R.string.settings_theme_light
+                                ThemeMode.DARK -> R.string.settings_theme_dark
+                            },
+                        ),
                         selected = entry == mode,
                         onClick = { onChange(entry) },
-                        shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
-                    ) {
-                        Text(
-                            stringResource(
-                                when (entry) {
-                                    ThemeMode.SYSTEM -> R.string.settings_theme_system
-                                    ThemeMode.LIGHT -> R.string.settings_theme_light
-                                    ThemeMode.DARK -> R.string.settings_theme_dark
-                                },
-                            ),
-                            maxLines = 1,
-                        )
-                    }
+                    )
                 }
             }
         },

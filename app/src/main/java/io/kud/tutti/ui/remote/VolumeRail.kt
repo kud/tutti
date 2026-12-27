@@ -411,8 +411,8 @@ fun VolumeRail(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = MINUS_BOTTOM),
             )
             // One speaker, always at the foot, so it never moves: the mute key while connected or
-            // stepping via TV CEC (the slash and an inverted disc when muted), the crossed speaker,
-            // untappable, only when neither the bar nor the TV can take volume.
+            // stepping via TV CEC (animated morph with slash and inverted disc when muted), the
+            // crossed speaker, untappable, only when neither the bar nor the TV can take volume.
             RailKey(
                 icon = when {
                     !keysEnabled -> R.drawable.ic_no_sound
@@ -429,6 +429,11 @@ fun VolumeRail(
                     toggleMute()
                 },
                 repeats = false,
+                iconContent = if (keysEnabled) {
+                    { tint -> MuteMorphIcon(muted = connected && muted, tint = tint, size = FOOT_ICON) }
+                } else {
+                    null
+                },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = FOOT_INSET + FOOT_ICON / 2 - FOOT_TARGET / 2),
             )
         }
@@ -453,9 +458,17 @@ private fun RailKey(
     state: String? = null,
     selected: Boolean = false,
     dimWhenOff: Boolean = true,
+    iconContent: (@Composable (tint: androidx.compose.ui.graphics.Color) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val act by rememberUpdatedState(onPress)
+    val reduced = LocalReducedMotion.current
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.90f else 1f,
+        animationSpec = if (reduced) snap() else if (pressed) Motion.pressIn() else Motion.snappy(),
+        label = "railKeyScale",
+    )
     val disc = if (selected) scheme.onSurface else scheme.surface
     val ink = when {
         !enabled -> scheme.onSurfaceVariant
@@ -465,6 +478,10 @@ private fun RailKey(
     Box(
         modifier
             .size(KEY_TARGET)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .semantics {
                 role = Role.Button
                 contentDescription = label
@@ -478,16 +495,31 @@ private fun RailKey(
                 if (repeats) {
                     detectTapGestures(
                         onPress = {
+                            pressed = true
                             act()
-                            coroutineScope {
-                                val repeat = launch { KeyRepeat.run { act() } }
-                                tryAwaitRelease()
-                                repeat.cancel()
+                            try {
+                                coroutineScope {
+                                    val repeat = launch { KeyRepeat.run { act() } }
+                                    tryAwaitRelease()
+                                    repeat.cancel()
+                                }
+                            } finally {
+                                pressed = false
                             }
                         },
                     )
                 } else {
-                    detectTapGestures { act() }
+                    detectTapGestures(
+                        onPress = {
+                            pressed = true
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                pressed = false
+                            }
+                        },
+                        onTap = { act() },
+                    )
                 }
             },
         contentAlignment = Alignment.Center,
@@ -500,12 +532,16 @@ private fun RailKey(
                     .border(1.dp, scheme.outlineVariant, CircleShape),
             )
         }
-        Icon(
-            painterResource(icon),
-            contentDescription = null,
-            tint = ink,
-            modifier = Modifier.size(FOOT_ICON).alpha(if (enabled || !dimWhenOff) 1f else OFF_ALPHA),
-        )
+        if (iconContent != null) {
+            iconContent(ink)
+        } else {
+            Icon(
+                painterResource(icon),
+                contentDescription = null,
+                tint = ink,
+                modifier = Modifier.size(FOOT_ICON).alpha(if (enabled || !dimWhenOff) 1f else OFF_ALPHA),
+            )
+        }
     }
 }
 

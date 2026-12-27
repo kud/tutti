@@ -131,6 +131,7 @@ fun Dock(
     modifier: Modifier = Modifier,
     onRunSecondary: (index: Int, action: DockAction) -> Unit = { _, _ -> },
     initialPage: Int = 0,
+    horizontalPadding: Dp = 16.dp,
     /** Draws one of the remote's own keys as a pin, at the width given: the remote screen's live key. */
     remoteKey: @Composable (button: RowButton, modifier: Modifier) -> Unit = { _, _ -> },
 ) {
@@ -154,7 +155,7 @@ fun Dock(
                     onCustomise()
                 })
             }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPadding),
     ) {
         // Six equal tiles and five 6dp gaps: the width the doors and four pins shared before.
         // Fewer pins keep that width and the grid centres, rather than stretching (2026-10-25).
