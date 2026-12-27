@@ -25,4 +25,31 @@ class PowerSleepTest {
         val choices = powerChoices(hasTv = true, tvPowered = true, hasBar = false, barPowered = null, powered = true)
         assertEquals(listOf(PowerChoice(io.kud.tutti.controller.PowerTarget.TV, on = false)), choices)
     }
+
+    @Test
+    fun powerGreetingUsesBarPhraseForSoundbarOnly() {
+        val line = pickPowerGreeting(
+            target = io.kud.tutti.controller.PowerTarget.BAR,
+            lines = listOf("Showtime.", "Hello, screen."),
+            barLine = "Sound on.",
+            lastLine = null,
+            random = kotlin.random.Random(0),
+        )
+        assertEquals("Sound on.", line)
+    }
+
+    @Test
+    fun powerGreetingAvoidsImmediateRepeat() {
+        val lines = listOf("Showtime.", "Hello, screen.")
+        repeat(10) { seed ->
+            val next = pickPowerGreeting(
+                target = io.kud.tutti.controller.PowerTarget.TV,
+                lines = lines,
+                barLine = "Sound on.",
+                lastLine = "Showtime.",
+                random = kotlin.random.Random(seed),
+            )
+            assertEquals("Hello, screen.", next)
+        }
+    }
 }

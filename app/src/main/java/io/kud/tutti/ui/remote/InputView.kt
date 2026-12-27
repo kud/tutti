@@ -133,6 +133,8 @@ fun InputView(
     byKeys: Boolean = false,
     /** Bumped by [io.kud.tutti.protocol.atv.RemoteSession] only on TV-originated field updates. */
     tvVersion: Int = 0,
+    /** Matches [Hand.padOnRight] from the main remote so the thumb stays on the same side. */
+    padOnRight: Boolean = true,
 ) {
     val haptics = rememberHaptics()
     val resources = LocalResources.current
@@ -653,9 +655,9 @@ fun InputView(
                 toolsRow(Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 // Always-visible D-pad + Enter in portrait (Erwann, 2026-12-27): with the phone
-                // keyboard up, D-pad sits on the left with TV Back + Enter stacked on the right to
-                // maximise vertical space and keep the pad large; with the keyboard down, the full
-                // D-pad centres above Keyboard / TV Back / Enter.
+                // keyboard up, the D-pad stays on the same side as the main remote (padOnRight) so
+                // the thumb never juggles left/right, with TV Back + Enter stacked beside it; with
+                // the keyboard down, the full D-pad centres above Keyboard / TV Back / Enter.
                 if (imeVisible) {
                     BoxWithConstraints(
                         Modifier
@@ -669,11 +671,7 @@ fun InputView(
                             .coerceAtMost(DPAD_MAX_SIZE)
                         val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
                         if (dpadFits) {
-                            Row(
-                                Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(gap),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
+                            val dpad: @Composable () -> Unit = {
                                 Pad(
                                     mode = PadMode.DPAD,
                                     onKey = onKey,
@@ -687,14 +685,27 @@ fun InputView(
                                     onModeChange = null,
                                     modifier = Modifier.size(side),
                                 )
+                            }
+                            val actions: @Composable (Modifier) -> Unit = { colMod ->
                                 Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .height(side),
+                                    colMod.height(side),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     sideTvBack(Modifier.weight(1f))
                                     sideEnter(Modifier.weight(1.25f))
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (padOnRight) {
+                                    actions(Modifier.weight(1f))
+                                    dpad()
+                                } else {
+                                    dpad()
+                                    actions(Modifier.weight(1f))
                                 }
                             }
                         } else {
@@ -767,8 +778,8 @@ fun InputView(
                 }
             }
         } else {
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                LandscapeLeft(Modifier.weight(1f)) {
+            val landscapeControls: @Composable (Modifier) -> Unit = { colMod ->
+                LandscapeLeft(colMod) {
                     header(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp))
                     fieldBox(Modifier)
                     Spacer(Modifier.height(10.dp))
@@ -784,8 +795,17 @@ fun InputView(
                         enter(Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.width(16.dp))
-                landscapeDpad(Modifier.weight(1f).fillMaxHeight())
+            }
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                if (padOnRight) {
+                    landscapeControls(Modifier.weight(1f))
+                    Spacer(Modifier.width(16.dp))
+                    landscapeDpad(Modifier.weight(1f).fillMaxHeight())
+                } else {
+                    landscapeDpad(Modifier.weight(1f).fillMaxHeight())
+                    Spacer(Modifier.width(16.dp))
+                    landscapeControls(Modifier.weight(1f))
+                }
             }
         }
         AnimatedVisibility(
