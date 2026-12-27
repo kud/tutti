@@ -20,5 +20,6 @@
     <string name="keyboard_volume">Volume %1$d</string>
     <string name="keyboard_pad">Pad</string>
     <string name="keyboard_tv_back">TV Back</string>
-    <string name="keyboard_return_banner">Text field open on TV</string>
+    <string name="keyboard_input_placeholder">Type for the TV…</string>
+    <string name="keyboard_open_from_pad">Open TV keyboard</string>
 </resources>

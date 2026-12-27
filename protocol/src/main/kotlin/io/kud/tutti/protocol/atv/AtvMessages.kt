@@ -113,7 +113,16 @@ object RemoteMessages {
      * left the caret before the last character, where the next edit of an inserting field landed.
      * [caret] is a position in the whole field: an insert of a tail passes the field's new length.
      */
-    fun text(text: String, imeCounter: Int, fieldCounter: Int, caret: Int = cursorFor(text)): RemoteMessage {
+    fun text(text: String, imeCounter: Int, fieldCounter: Int, caret: Int = cursorFor(text)): RemoteMessage =
+        replaceRange(start = caret, end = caret, text = text, imeCounter = imeCounter, fieldCounter = fieldCounter)
+
+    /**
+     * Replaces character range `[start, end)` of the focused field with [text].
+     * When `start == end`, inserting TVs insert [text] at the caret; when `start < end` and [text]
+     * is empty, TVs that honour range edits clear `[start, end)` in one frame (while pure-insert
+     * TVs treat an empty insert as a harmless no-op).
+     */
+    fun replaceRange(start: Int, end: Int, text: String, imeCounter: Int, fieldCounter: Int): RemoteMessage {
         return RemoteMessage(
             remote_ime_batch_edit = RemoteImeBatchEdit(
                 ime_counter = imeCounter,
@@ -121,7 +130,7 @@ object RemoteMessages {
                 edit_info = listOf(
                     RemoteEditInfo(
                         insert = 1,
-                        text_field_status = RemoteImeObject(start = caret, end = caret, value_ = text),
+                        text_field_status = RemoteImeObject(start = start, end = end, value_ = text),
                     ),
                 ),
             ),

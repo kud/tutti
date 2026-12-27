@@ -127,6 +127,10 @@ fun Pad(
     volumeLandmarks: List<Int> = emptyList(),
     /** The switch's corner: top-left for a right-hand layout (the rail on the left), else top-right. */
     switchOnLeft: Boolean = false,
+    /** True when the TV has an open text field while the user is on the Pad: shows a quiet keyboard glyph in the opposite top corner. */
+    keyboardWaiting: Boolean = false,
+    /** Called when the opposite top corner's keyboard glyph is tapped. */
+    onOpenKeyboard: (() -> Unit)? = null,
     /**
      * The TV's link isn't up (controlLink): the surface stays, a dashed edge runs round it, the
      * D-pad face and the switch dim, and any touch bumps and nudges the chip; nothing is sent.
@@ -164,13 +168,21 @@ fun Pad(
     val okRing = remember { Animatable(0f) }
     val reducedNow by rememberUpdatedState(LocalReducedMotion.current)
     val modeChange by rememberUpdatedState(onModeChange)
+    val openKeyboard by rememberUpdatedState(onOpenKeyboard)
     // The corner switch: pressed while a finger that went down in its square is still there.
     var switchPressed by remember { mutableStateOf(false) }
+    var keyboardPressed by remember { mutableStateOf(false) }
     val switchable = onModeChange != null
+    val keyboardCornerVisible = keyboardWaiting && onOpenKeyboard != null
     fun switchTo(target: PadMode) {
         val change = modeChange ?: return
         haptics.select()
         change(target)
+    }
+    fun openTvKeyboard() {
+        val open = openKeyboard ?: return
+        haptics.select()
+        open()
     }
 
     fun flash(at: Offset) {
@@ -235,12 +247,27 @@ fun Pad(
             )
         }
     } else if (mode == PadMode.TOUCHPAD) {
-        Modifier.pointerInput(haptics, switchable, switchOnLeft) {
+        Modifier.pointerInput(haptics, switchable, keyboardCornerVisible, switchOnLeft) {
             val corner = if (switchable) PAD_SWITCH_ZONE.dp.toPx() else 0f
+            val kbCorner = if (keyboardCornerVisible) PAD_SWITCH_ZONE.dp.toPx() else 0f
+            var cornerHitIsKeyboard = false
             touchpadGestures(
-                inCorner = { at -> inPadSwitchCorner(at.x, at.y, size.width.toFloat(), corner, switchOnLeft) },
-                onCornerPress = { switchPressed = it },
-                onSwitch = { switchTo(PadMode.DPAD) },
+                inCorner = { at ->
+                    val hitMode = inPadSwitchCorner(at.x, at.y, size.width.toFloat(), corner, switchOnLeft)
+                    val hitKb = !hitMode && inPadSwitchCorner(at.x, at.y, size.width.toFloat(), kbCorner, !switchOnLeft)
+                    cornerHitIsKeyboard = hitKb
+                    hitMode || hitKb
+                },
+                onCornerPress = { down ->
+                    if (cornerHitIsKeyboard) keyboardPressed = down else switchPressed = down
+                    if (!down) {
+                        switchPressed = false
+                        keyboardPressed = false
+                    }
+                },
+                onSwitch = {
+                    if (cornerHitIsKeyboard) openTvKeyboard() else switchTo(PadMode.DPAD)
+                },
                 onStep = { code ->
                     haptics.tick()
                     key(code)
@@ -269,13 +296,16 @@ fun Pad(
             )
         }
     } else {
-        Modifier.pointerInput(haptics, switchable, switchOnLeft) {
+        Modifier.pointerInput(haptics, switchable, keyboardCornerVisible, switchOnLeft) {
             val corner = if (switchable) PAD_SWITCH_ZONE.dp.toPx() else 0f
+            val kbCorner = if (keyboardCornerVisible) PAD_SWITCH_ZONE.dp.toPx() else 0f
             // OK held: the press that is on OK now, so the long press can put the key down and
             // the release (or a cancel: two fingers, the pad going down) bring it up.
             var okHold: OkHold? = null
-            fun zoneAt(at: Offset): Int? = dpadZone(at, size.width.toFloat(), size.height.toFloat(), corner, switchOnLeft)
             fun cornerAt(at: Offset): Boolean = inPadSwitchCorner(at.x, at.y, size.width.toFloat(), corner, switchOnLeft)
+            fun keyboardAt(at: Offset): Boolean = inPadSwitchCorner(at.x, at.y, size.width.toFloat(), kbCorner, !switchOnLeft)
+            fun zoneAt(at: Offset): Int? =
+                if (keyboardAt(at)) null else dpadZone(at, size.width.toFloat(), size.height.toFloat(), corner, switchOnLeft)
             detectTapGestures(
                 onPress = { at ->
                     val zone = zoneAt(at)
@@ -283,6 +313,10 @@ fun Pad(
                         switchPressed = true
                         tryAwaitRelease()
                         switchPressed = false
+                    } else if (zone == null && keyboardAt(at)) {
+                        keyboardPressed = true
+                        tryAwaitRelease()
+                        keyboardPressed = false
                     }
                     if (zone != null) {
                         pressedZone = zone
@@ -354,6 +388,7 @@ fun Pad(
                     if (zone == V2Key.DPAD_CENTER && pressedZone == V2Key.DPAD_CENTER) key(V2Key.DPAD_CENTER)
                     // dpadZone leaves the switch's corner out, so a tap there is only the switch.
                     if (zone == null && cornerAt(at)) switchTo(PadMode.TOUCHPAD)
+                    if (zone == null && keyboardAt(at)) openTvKeyboard()
                 },
                 onLongPress = { at ->
                     if (zoneAt(at) == V2Key.DPAD_CENTER && okHold?.timeout() == OkHoldEffect.HOLD) {
@@ -525,6 +560,16 @@ fun Pad(
                 atLeft = switchOnLeft,
                 modifier = Modifier
                     .align(if (switchOnLeft) AbsoluteAlignment.TopLeft else AbsoluteAlignment.TopRight)
+                    .graphicsLayer { alpha = live },
+            )
+        }
+        if (keyboardCornerVisible) {
+            PadKeyboardSwitch(
+                pressed = keyboardPressed,
+                onOpen = ::openTvKeyboard,
+                atLeft = !switchOnLeft,
+                modifier = Modifier
+                    .align(if (switchOnLeft) AbsoluteAlignment.TopRight else AbsoluteAlignment.TopLeft)
                     .graphicsLayer { alpha = live },
             )
         }

@@ -138,6 +138,7 @@ class AndroidTlsConnector internal constructor(
         val raw = connectLan(host, port, CONNECT_TIMEOUT_MS, bind, unreachable)
         try {
             raw.tcpNoDelay = true
+            raw.keepAlive = true
             raw.soTimeout = readTimeoutMs
             val ssl = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             ssl.useClientMode = true
@@ -151,7 +152,7 @@ class AndroidTlsConnector internal constructor(
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 4_000
-        const val TV_READ_TIMEOUT_MS = 20_000
+        const val TV_READ_TIMEOUT_MS = 25_000
 
         /** Process-wide: every connector instance shares the sessions it could resume. */
         val contexts = TlsContexts<SSLContext>()
