@@ -1,9 +1,11 @@
 package io.kud.tutti.ui.remote
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -16,9 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
 import io.kud.tutti.protocol.update.AppVersion
@@ -172,3 +178,45 @@ private fun UpdateDot(modifier: Modifier = Modifier) {
         },
     )
 }
+
+/**
+ * Whether Power wears the switch-off clock badge: shown whenever a gentle switch-off countdown is
+ * running, stepping aside only while the waking progress ring wraps the key.
+ */
+fun powerTimerBadgeShown(timerRunning: Boolean, waking: Boolean): Boolean = timerRunning && !waking
+
+/**
+ * TalkBack's state description for Power: joins its on/off state and any running switch-off timer
+ * ("On, Off at 23:40"), keeping neither word when both are absent.
+ */
+fun powerStateDescription(poweredLabel: String?, timerLabel: String?): String? =
+    listOfNotNull(poweredLabel, timerLabel).joinToString(", ").ifEmpty { null }
+
+/**
+ * A crisp clock perched on Power's bottom-end corner whenever a switch-off countdown is running
+ * (Erwann, 2026-12-27): a solid clock face in `onSurface` cut out from the key by a ring of
+ * [cutout], never colour alone, silent to TalkBack because Power states the timer in words.
+ */
+@Composable
+fun PowerTimerBadge(
+    modifier: Modifier = Modifier,
+    cutout: Color = MaterialTheme.colorScheme.background,
+    size: Dp = 22.dp,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clearAndSetSemantics {}
+            .clip(CircleShape)
+            .background(cutout),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_clock),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(size - 2.dp),
+        )
+    }
+}
+

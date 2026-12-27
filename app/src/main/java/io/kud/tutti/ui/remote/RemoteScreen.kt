@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
@@ -614,6 +615,14 @@ fun RemoteScreen(
                     val wakingRing = rememberWaiting(state.waking)
                     // The short press switches the TV only (the bar alone without a TV), so the button shows that device's power.
                     val shortPowered = if (state.devices.tv != null) tvPowered(state) else barPowered(state)
+                    val powerTimerLabel = gentleTimer?.let { timer ->
+                        if (timer.episode) {
+                            stringResource(R.string.gentle_off_episode_running)
+                        } else {
+                            val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timer.endsAt))
+                            stringResource(if (gentleOffTomorrow(gentleNow, timer.endsAt)) R.string.gentle_off_at_tomorrow else R.string.gentle_off_at, at)
+                        }
+                    }
                     Box(contentAlignment = Alignment.Center) {
                         TonalRoundButton(
                             icon = R.drawable.ic_power,
@@ -632,8 +641,11 @@ fun RemoteScreen(
                             feedback = FeedbackEvent.SELECT,
                             active = shortPowered == true,
                             size = 52.dp,
-                            // Unknown power says nothing rather than "Off".
-                            stateDescription = shortPowered?.let { stringResource(if (it) R.string.toggle_state_on else R.string.toggle_state_off) },
+                            // Unknown power says nothing rather than "Off"; an active countdown joins the state.
+                            stateDescription = powerStateDescription(
+                                shortPowered?.let { stringResource(if (it) R.string.toggle_state_on else R.string.toggle_state_off) },
+                                powerTimerLabel,
+                            ),
                         )
                         // Box scope inside a Row: the plain overload, named, so the Row's one isn't picked.
                         androidx.compose.animation.AnimatedVisibility(
@@ -647,6 +659,14 @@ fun RemoteScreen(
                             } else {
                                 CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 3.dp)
                             }
+                        }
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = powerTimerBadgeShown(gentleTimer != null, wakingRing.spinner),
+                            enter = fadeIn(Motion.fade()),
+                            exit = fadeOut(Motion.exit()),
+                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                        ) {
+                            PowerTimerBadge()
                         }
                     }
                 }
