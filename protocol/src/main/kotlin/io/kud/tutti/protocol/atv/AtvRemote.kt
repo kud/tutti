@@ -136,6 +136,8 @@ class AtvRemote(
                         if (keyReplies.isNotEmpty()) {
                             synchronized(typing) { typing.addAll(keyReplies) }
                             scope.launch { drainTyping() }
+                        }
+                        if (keyReplies.isNotEmpty() || RemoteSession.settleAtMs(mutableState.value) != null) {
                             watchAnswer()
                         }
                         message.remote_voice_begin?.let { begin ->
@@ -182,6 +184,9 @@ class AtvRemote(
         readJob?.cancel()
         debounceJob?.cancel()
         debounceJob = null
+        answerWatch?.cancel()
+        answerWatch = null
+        answerWatchDeadline = Long.MAX_VALUE
         synchronized(typing) {
             named.clear()
             debounce.flush()
@@ -302,6 +307,8 @@ class AtvRemote(
             synchronized(typing) {
                 named.clear()
                 debounce.flush()
+                // Drop any older queued typing frames so stale characters never land after Clear.
+                typing.clear()
             }
             return typeNow("")
         }
@@ -352,10 +359,15 @@ class AtvRemote(
             while (true) {
                 val next = synchronized(typing) { typing.removeFirstOrNull() } ?: break
                 val code = next.remote_key_inject?.key_code?.value
-                // Pace consecutive DEL / post-MOVE_END keys so Android TV's InputDispatcher never
-                // drops rapid deletes during a Clear. Single letters and batch edits stay unpaced.
-                if (code == V2Key.DEL && (lastKeyCode == V2Key.DEL || lastKeyCode == V2Key.MOVE_END)) {
+                val isDelete = code == V2Key.DEL || code == V2Key.FORWARD_DEL
+                val prevWasNavOrDelete = lastKeyCode == V2Key.DEL || lastKeyCode == V2Key.FORWARD_DEL || lastKeyCode == V2Key.MOVE_END
+                // Pace consecutive deletes so Android TV's InputDispatcher never drops them during
+                // Clear or rapid editing; insert a settle barrier before a batch edit so key
+                // events injected via InputDispatcher land before IME InputConnection commits text.
+                if (isDelete && prevWasNavOrDelete) {
                     delay(RemoteSession.DEL_PACE_MS)
+                } else if (next.remote_ime_batch_edit != null && lastKeyCode != null) {
+                    delay(RemoteSession.KEY_TO_EDIT_SETTLE_MS)
                 }
                 send(next)
                 lastKeyCode = code
@@ -374,27 +386,37 @@ class AtvRemote(
     }
 
     private var answerWatch: Job? = null
+    @Volatile private var answerWatchDeadline: Long = Long.MAX_VALUE
 
     /**
-     * Once an edit is out, checks it was answered on the schedule [RemoteSession.settleDelayMs]
-     * says (the earlier resend with the other counters, or keys if a field never answered).
+     * Schedules [settleTyping] at the earliest deadline [RemoteSession.settleAtMs] requires
+     * (clear verification, post-typing sync repair, counter switch, or key fallback). Cancels
+     * and restarts if a shorter deadline arrives so Clear never waits behind a 5 s ACK sleep.
      */
     private fun watchAnswer() {
-        if (RemoteSession.settleDelayMs(mutableState.value) == null || answerWatch?.isActive == true) return
+        val nextDeadline = RemoteSession.settleAtMs(mutableState.value) ?: return
+        if (answerWatch?.isActive == true && nextDeadline >= answerWatchDeadline) return
+        answerWatch?.cancel()
+        answerWatchDeadline = nextDeadline
         answerWatch = scope.launch {
-            while (true) {
-                val state = mutableState.value
-                val sentAt = state.imeSentAt ?: break
-                val delayMs = RemoteSession.settleDelayMs(state) ?: break
-                val wait = sentAt + delayMs - now()
-                if (wait > 0) {
-                    delay(wait)
-                    continue
+            try {
+                while (true) {
+                    val state = mutableState.value
+                    val deadline = RemoteSession.settleAtMs(state) ?: break
+                    answerWatchDeadline = deadline
+                    val wait = deadline - now()
+                    if (wait > 0) {
+                        delay(wait)
+                        continue
+                    }
+                    settleTyping()
+                    drainTyping()
+                    val after = mutableState.value
+                    val nextAfter = RemoteSession.settleAtMs(after)
+                    if (nextAfter == null || nextAfter <= deadline) break
                 }
-                settleTyping()
-                drainTyping()
-                val after = mutableState.value
-                if (after.imeSentAt == sentAt && RemoteSession.settleDelayMs(after) == delayMs) break
+            } finally {
+                answerWatchDeadline = Long.MAX_VALUE
             }
         }
     }

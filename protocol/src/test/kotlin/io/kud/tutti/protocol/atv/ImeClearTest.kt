@@ -29,6 +29,7 @@ class ImeClearTest {
         val supportsRangeDelete: Boolean = false,
         var dropFirstDels: Int = 0,
         val silentRangeDelete: Boolean = false,
+        val ignoreMoveEnd: Boolean = false,
     ) {
         val imeCounter = 7
         var fieldCounter = 3
@@ -55,7 +56,7 @@ class ImeClearTest {
                 val code = key.key_code.value
                 keys += code
                 when (code) {
-                    V2Key.MOVE_END -> caret = text.length
+                    V2Key.MOVE_END -> if (!ignoreMoveEnd) caret = text.length
                     V2Key.DPAD_LEFT -> if (caret > 0) caret--
                     V2Key.DEL -> {
                         if (dropFirstDels > 0) {
@@ -65,6 +66,12 @@ class ImeClearTest {
                         if (caret > 0) {
                             text = text.removeRange(caret - 1, caret)
                             caret--
+                            return listOf(echo())
+                        }
+                    }
+                    V2Key.FORWARD_DEL -> {
+                        if (caret < text.length) {
+                            text = text.removeRange(caret, caret + 1)
                             return listOf(echo())
                         }
                     }
@@ -224,5 +231,108 @@ class ImeClearTest {
         assertEquals(V2Key.MOVE_END, clear.messages.first().remote_key_inject?.key_code?.value)
         state = deliverAll(tv, clear.state, clear.messages, now = 1_050L)
         assertEquals("", tv.text, "MOVE_END ensured trailing 'tar' was also deleted")
+    }
+
+    @Test
+    fun `clear works even before ImeStyle is learnt (UNKNOWN style) without hanging`() {
+        val tv = ClearTv(text = "", supportsRangeDelete = false, silentRangeDelete = true)
+        var state = tv.focus().fold(RemoteState(ready = true, currentApp = "com.example.tv")) { s, m ->
+            session.reduce(s, m).state
+        }
+        // First burst into empty field leaves ImeStyle as UNKNOWN.
+        val typed = session.type(state, "bonjour", now = 1_000L)
+        state = deliverAll(tv, typed.state, typed.messages, now = 1_050L)
+        assertEquals(ImeStyle.UNKNOWN, state.imeStyle)
+        assertEquals("bonjour", tv.text)
+
+        // Tapping Clear runs closed-loop clear instead of sending a silent start=0,end=0 no-op.
+        val clear = session.type(state, "", now = 2_000L)
+        state = deliverAll(tv, clear.state, clear.messages, now = 2_050L)
+        assertTrue(state.imeClearing)
+        val settled = session.settle(state, now = 2_000L + RemoteSession.CLEAR_RANGE_TIMEOUT_MS)
+        state = deliverAll(tv, settled.state, settled.messages, now = 2_500L)
+        assertEquals("", tv.text)
+        assertFalse(state.imeClearing)
+    }
+
+    @Test
+    fun `when a TV app ignores MOVE_END with caret mid-word, retry uses FORWARD_DEL to wipe trailing chars`() {
+        val tv = ClearTv(text = "avatar", supportsRangeDelete = false, ignoreMoveEnd = true)
+        tv.caret = 3 // "ava|tar"
+        var state = startInsert(tv).copy(imeRangeClear = RangeClearSupport.UNSUPPORTED, tvCaretEnd = 6)
+
+        val clear = session.type(state, "", now = 1_000L)
+        state = deliverAll(tv, clear.state, clear.messages, now = 1_050L)
+        // MOVE_END was ignored, so DEL wiped "ava" and left "tar" after caret=0.
+        assertEquals("tar", tv.text)
+        assertTrue(state.imeClearing)
+
+        val delay = RemoteSession.settleDelayMs(state)!!
+        val retry = session.settle(state, now = 1_000L + delay)
+        assertTrue(retry.messages.any { it.remote_key_inject?.key_code?.value == V2Key.FORWARD_DEL })
+        state = deliverAll(tv, retry.state, retry.messages, now = 1_000L + delay + 50L)
+        assertEquals("", tv.text, "FORWARD_DEL wiped trailing 'tar' even when MOVE_END was ignored")
+        assertFalse(state.imeClearing)
+    }
+
+    @Test
+    fun `typing immediately after an unconfirmed range Clear deletes leftovers instead of concatenating`() {
+        val tv = ClearTv(text = "bonjour", supportsRangeDelete = false, silentRangeDelete = true)
+        var state = startInsert(tv)
+
+        // Clear sends range probe (silently ignored by TV: TV still holds "bonjour").
+        val clear = session.type(state, "", now = 1_000L)
+        state = deliverAll(tv, clear.state, clear.messages, now = 1_050L)
+        assertEquals("bonjour", tv.text)
+        assertTrue(state.imeClearing)
+
+        // User immediately types "dune" before CLEAR_RANGE_TIMEOUT_MS fires.
+        val next = session.type(state, "dune", now = 1_150L)
+        state = deliverAll(tv, next.state, next.messages, now = 1_200L)
+        assertEquals("dune", tv.text, "leftover 'bonjour' was deleted before inserting 'dune'")
+    }
+
+    @Test
+    fun `empty show_request with bumped field_counter after Clear stays on same field and never bumps imeShows`() {
+        val tv = ClearTv(text = "matrix", supportsRangeDelete = true)
+        var state = startInsert(tv)
+        val showsBefore = state.imeShows
+
+        val clear = session.type(state, "", now = 1_000L)
+        state = deliverAll(tv, clear.state, clear.messages, now = 1_050L)
+        assertEquals("", tv.text)
+        assertTrue(state.imeEchoes.isEmpty())
+
+        // TV sends a follow-up RemoteImeShowRequest confirming empty text with an incremented counter_field.
+        val showConfirm = RemoteMessage(
+            remote_ime_show_request = RemoteImeShowRequest(
+                RemoteTextFieldStatus(counter_field = tv.fieldCounter + 1, value_ = "", start = 0, end = 0, label = "Search"),
+            ),
+        )
+        state = session.reduce(state, showConfirm, now = 1_100L).state
+        assertEquals(showsBefore, state.imeShows, "empty confirmation must not trigger a fake hand-over or wipe Undo")
+    }
+
+    @Test
+    fun `dropped DEL during autocorrect on an inserting TV is repaired automatically by reconcileSync`() {
+        val tv = ClearTv(text = "hjgt that", supportsRangeDelete = false)
+        var state = startInsert(tv).copy(imeRangeClear = RangeClearSupport.UNSUPPORTED)
+
+        // Gboard replaces "that" with "the" (needs 2 DELs + insert "e"), but TV drops 1 DEL!
+        tv.dropFirstDels = 1
+        val edit = session.type(state, "hjgt the", now = 1_000L)
+        state = deliverAll(tv, edit.state, edit.messages, now = 1_100L)
+        // Because 1 DEL was dropped, TV holds "hjgt thae" while phone holds "hjgt the".
+        assertEquals("hjgt thae", tv.text)
+        assertEquals("hjgt thae", state.tvSaid)
+        assertEquals("hjgt the", state.ime?.text)
+        assertTrue(RemoteSession.needsSyncRepair(state))
+
+        val repairAt = RemoteSession.settleAtMs(state)!!
+        val repair = session.settle(state, now = repairAt)
+        assertTrue(repair.messages.isNotEmpty())
+        state = deliverAll(tv, repair.state, repair.messages, now = repairAt + 50L)
+        assertEquals("hjgt the", tv.text, "reconcileSync automatically converged the TV back to the phone text")
+        assertFalse(RemoteSession.needsSyncRepair(state))
     }
 }
