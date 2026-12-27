@@ -112,6 +112,29 @@ class BraviaClient(
     suspend fun setWolMode(enabled: Boolean) =
         call(BraviaService.SYSTEM, "setWolMode", listOf(buildJsonObject { put("enabled", enabled) })).map { }
 
+    /** Illumination LED under the TV screen (`system.getLEDIndicatorStatus`, v1.1). */
+    suspend fun ledIndicatorStatus() =
+        call(BraviaService.SYSTEM, "getLEDIndicatorStatus").map(BraviaParsers::ledIndicatorStatus)
+
+    /** Sets the TV's illumination LED mode (`Auto brightness adjust`, `Simple response`, `Dark`, `Off`). */
+    suspend fun setLedIndicatorStatus(mode: String, status: String? = null) =
+        call(
+            BraviaService.SYSTEM,
+            "setLEDIndicatorStatus",
+            listOf(
+                buildJsonObject {
+                    put("mode", mode)
+                    if (status != null) put("status", status) else put("status", if (mode == LedIndicatorStatus.MODE_OFF) "false" else "true")
+                },
+            ),
+        ).map { }
+
+    /**
+     * `system.requestReboot` (v1.0): reboots the TV. Drops every control plane for about a minute,
+     * so only invoke after explicit user confirmation.
+     */
+    suspend fun requestReboot() = call(BraviaService.SYSTEM, "requestReboot").map { }
+
     /** Scene select for the current input; null when it has none. */
     suspend fun sceneSetting() = call(BraviaService.VIDEO_SCREEN, "getSceneSetting").map(BraviaParsers::sceneSetting)
 
@@ -333,6 +356,8 @@ class BraviaClient(
         val DEFAULT_VERSIONS: Map<String, String> = mapOf(
             "getSoundSettings" to "1.1",
             "setSoundSettings" to "1.1",
+            "getLEDIndicatorStatus" to "1.1",
+            "setLEDIndicatorStatus" to "1.1",
             "getVolumeInformation" to "1.0",
             "getCurrentExternalInputsStatus" to "1.0",
         )

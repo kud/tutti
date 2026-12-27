@@ -2,6 +2,7 @@ package io.kud.tutti.protocol.bravia
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
@@ -159,5 +160,31 @@ class BraviaClientTest {
         val sent = Json.parseToJsonElement(body).jsonObject
         assertEquals("terminateApps", sent["method"]!!.jsonPrimitive.content)
         assertEquals("[]", sent["params"].toString())
+    }
+
+    @Test
+    fun `led indicator status parses and sets mode with v1_1`() = runTest {
+        val transport = FakeTransport { _, method ->
+            if (method == "getLEDIndicatorStatus") ok("""[{"mode":"Dark","status":"true"}]""") else ok("[]")
+        }
+        val client = BraviaClient(transport) { "0000" }
+        assertEquals(BraviaResult.Ok(LedIndicatorStatus("Dark", "true")), client.ledIndicatorStatus())
+        assertEquals(BraviaResult.Ok(Unit), client.setLedIndicatorStatus(LedIndicatorStatus.MODE_OFF))
+        val setBody = Json.parseToJsonElement(transport.calls[1].second).jsonObject
+        assertEquals("setLEDIndicatorStatus", setBody["method"]!!.jsonPrimitive.content)
+        assertEquals("1.1", setBody["version"]!!.jsonPrimitive.content)
+        val param = setBody["params"]!!.jsonArray.first().jsonObject
+        assertEquals("Off", param["mode"]!!.jsonPrimitive.content)
+        assertEquals("false", param["status"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `request reboot posts system requestReboot`() = runTest {
+        val transport = FakeTransport { _, _ -> ok("[]") }
+        val client = BraviaClient(transport) { "0000" }
+        assertEquals(BraviaResult.Ok(Unit), client.requestReboot())
+        val (path, body, _) = transport.calls.single()
+        assertEquals("/sony/system", path)
+        assertEquals("requestReboot", Json.parseToJsonElement(body).jsonObject["method"]!!.jsonPrimitive.content)
     }
 }

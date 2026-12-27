@@ -56,4 +56,13 @@
     <string name="dest_paste">Coller</string>
     <string name="dest_try">Essayer</string>
     <string name="dest_done">OK</string>
+    <!-- Raccourci Play Store TV et téléphone dans la feuille Apps. -->
+    <string name="apps_open_tv_short">Apps TV</string>
+    <string name="apps_play_store">Play Store</string>
+    <string name="apps_store_title">Installer des apps sur la TV</string>
+    <string name="apps_store_hint">Cherchez une app, ou laissez vide pour ouvrir le Play Store.</string>
+    <string name="apps_store_query_label">Nom de l’app</string>
+    <string name="apps_store_open_tv">Ouvrir sur la TV</string>
+    <string name="apps_store_open_phone">Depuis le téléphone</string>
+    <string name="apps_store_phone_note">Google Play sur votre téléphone permet d’installer directement sur votre Google TV.</string>
 </resources>

@@ -109,6 +109,14 @@ data class TvSettingsState(
     val powerSavingSupported: Boolean = false,
     /** Wake-on-LAN (getWolMode); null when the TV does not list it. */
     val wol: Boolean? = null,
+    /** Illumination LED mode (system.getLEDIndicatorStatus); null when unknown or not listed. */
+    val ledIndicator: String? = null,
+    /** getLEDIndicatorStatus or setLEDIndicatorStatus listed. */
+    val ledIndicatorSupported: Boolean = false,
+    /** system.requestReboot listed. */
+    val rebootSupported: Boolean = false,
+    /** appControl.terminateApps listed. */
+    val terminateAppsSupported: Boolean = false,
     /** Scene select for the current input (videoScreen.getSceneSetting); null when not offered. */
     val scene: TvSetting? = null,
     /**

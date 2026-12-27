@@ -19,4 +19,9 @@
     <string name="auto_night_from">À partir de</string>
     <string name="auto_night_until">Jusqu’à</string>
     <string name="auto_night_same">Le début et la fin sont à la même heure, donc rien ne s’applique. Choisissez deux heures différentes.</string>
+    <string name="auto_scenes_group">Scènes par application</string>
+    <string name="auto_scenes_hint">Quand l’une de ces apps s’ouvre sur la TV, tutti applique automatiquement ses réglages d’image et de barre de son.</string>
+    <string name="auto_scenes_none">Aucune scène</string>
+    <string name="auto_scenes_suggest">Appliquer des suggestions</string>
+    <string name="auto_scenes_suggest_detail">Associe les apps de cinéma à Cinéma, la musique à Musique et le replay à Série du soir</string>
 </resources>

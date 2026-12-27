@@ -223,7 +223,7 @@ fun SettingsPageScreen(
             SettingsCategory.VOLUME -> SettingsGroup(null, Modifier.padding(top = 8.dp)) {
                 VolumeGuardRows(state.prefs, onChange = controller::setVolumeGuard)
             }
-            SettingsCategory.AUTOMATIC -> AutomaticGroup(state.prefs, controller)
+            SettingsCategory.AUTOMATIC -> AutomaticGroup(state, controller)
             SettingsCategory.LOCK_SCREEN -> SettingsGroup(null, Modifier.padding(top = 8.dp)) {
                 QuickNotificationSetting(icon = R.drawable.ic_bolt)
             }

@@ -169,4 +169,42 @@ class SceneEngineTest {
         assertEquals(listOf<SceneStep>(SceneStep.PictureOff(true)), SceneEngine.plan(dark, snapshot()))
         assertEquals(emptyList(), SceneEngine.plan(dark, snapshot(SceneKey.PICTURE_OFF to Flag(true))))
     }
+
+    @Test
+    fun `auto-applied app profile strips input switch and app launch while keeping picture and sound`() {
+        val scene = Scene(
+            id = "cinema",
+            name = "Cinema",
+            color = 0,
+            glyph = "movie",
+            settings = mapOf(
+                SceneKey.TV_INPUT to Text("extInput:hdmi?port=2"),
+                SceneKey.TV_APP to Text("com.netflix.ninja"),
+                SceneKey.PICTURE_MODE to Text("cinema"),
+                SceneKey.SOUND_FIELD to Flag(true),
+            ),
+            launchApp = "com.netflix.ninja",
+        )
+        val auto = AppProfiles.forAutoApply(scene)
+        assertEquals(null, auto.launchApp)
+        assertFalse(SceneKey.TV_INPUT in auto.settings)
+        assertFalse(SceneKey.TV_APP in auto.settings)
+        assertEquals(Text("cinema"), auto.settings[SceneKey.PICTURE_MODE])
+        assertEquals(Flag(true), auto.settings[SceneKey.SOUND_FIELD])
+    }
+
+    @Test
+    fun `suggested profiles map curated installed apps without overwriting existing rules`() {
+        val installed = setOf("com.nuvio.tv", "com.netflix.ninja", "com.spotify.tv.android", "com.google.android.youtube.tv", "com.unknown.app")
+        val existing = listOf(AppProfile("com.netflix.ninja", "starter-nuit"))
+        val suggested = AppProfiles.suggested(installed, StarterScenes.all, existing)
+        assertEquals(
+            mapOf(
+                "com.nuvio.tv" to "starter-cinema",
+                "com.spotify.tv.android" to "starter-musique",
+                "com.google.android.youtube.tv" to "starter-serie",
+            ),
+            suggested.associate { it.appPackage to it.sceneId },
+        )
+    }
 }

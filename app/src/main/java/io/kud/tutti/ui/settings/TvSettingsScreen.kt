@@ -383,41 +383,125 @@ private fun InputsPage(state: TuttiUiState, controller: TuttiController) {
 @Composable
 private fun PowerPage(state: TuttiUiState, controller: TuttiController) {
     val settings = state.tv.settings
+    var confirmingCloseApps by remember { mutableStateOf(false) }
+    var confirmingReboot by remember { mutableStateOf(false) }
     if (TvHub.waiting(state.tv, TvPage.POWER)) {
         SettingsGroup(null) { WaitingRow(stringResource(R.string.tv_waiting_power)) }
     } else if (TvHub.has(state.tv, TvPage.POWER)) {
-        SettingsGroup(null) {
-            if (settings.powerSavingSupported) {
-                val modes = powerSavingModes()
-                OptionsRow(
-                    label = stringResource(R.string.tv_power_saving),
-                    selected = settings.powerSaving,
-                    valueLabel = modes.firstOrNull { it.first == settings.powerSaving }?.second ?: settings.powerSaving ?: "—",
-                    options = modes,
-                    onSelect = controller::setPowerSaving,
-                )
+        val hasPrimary = settings.powerSavingSupported || settings.wol != null || settings.sleepCode != null || settings.ledIndicatorSupported
+        if (hasPrimary) {
+            SettingsGroup(null) {
+                if (settings.powerSavingSupported) {
+                    val modes = powerSavingModes()
+                    OptionsRow(
+                        label = stringResource(R.string.tv_power_saving),
+                        selected = settings.powerSaving,
+                        valueLabel = modes.firstOrNull { it.first == settings.powerSaving }?.second ?: settings.powerSaving ?: "—",
+                        options = modes,
+                        onSelect = controller::setPowerSaving,
+                    )
+                }
+                if (settings.ledIndicatorSupported) {
+                    val ledModes = ledIndicatorModes()
+                    OptionsRow(
+                        label = stringResource(R.string.tv_led_indicator),
+                        selected = settings.ledIndicator,
+                        valueLabel = ledModes.firstOrNull { it.first == settings.ledIndicator }?.second ?: settings.ledIndicator ?: "—",
+                        options = ledModes,
+                        onSelect = controller::setLedIndicator,
+                    )
+                }
+                settings.wol?.let { wol ->
+                    SwitchRow(
+                        label = stringResource(R.string.tv_wol),
+                        supporting = stringResource(R.string.tv_wol_detail),
+                        checked = wol,
+                        onCheckedChange = controller::setWol,
+                    )
+                }
+                if (settings.sleepCode != null) {
+                    LinkRow(
+                        title = stringResource(R.string.tv_sleep_timer),
+                        detail = stringResource(R.string.tv_sleep_timer_detail),
+                        enabled = true,
+                        onClick = controller::pressSleepTimer,
+                    )
+                }
             }
-            settings.wol?.let { wol ->
-                SwitchRow(
-                    label = stringResource(R.string.tv_wol),
-                    supporting = stringResource(R.string.tv_wol_detail),
-                    checked = wol,
-                    onCheckedChange = controller::setWol,
-                )
-            }
-            if (settings.sleepCode != null) {
-                LinkRow(
-                    title = stringResource(R.string.tv_sleep_timer),
-                    detail = stringResource(R.string.tv_sleep_timer_detail),
-                    enabled = true,
-                    onClick = controller::pressSleepTimer,
-                )
+        }
+        if (settings.terminateAppsSupported || settings.rebootSupported) {
+            SettingsGroup(stringResource(R.string.tv_maintenance_group)) {
+                if (settings.terminateAppsSupported) {
+                    SettingsRow(
+                        title = stringResource(R.string.tv_close_apps),
+                        detail = stringResource(R.string.tv_close_apps_detail),
+                        icon = R.drawable.ic_close,
+                        onClick = { confirmingCloseApps = true },
+                    )
+                }
+                if (settings.rebootSupported) {
+                    SettingsRow(
+                        title = stringResource(R.string.tv_reboot),
+                        detail = stringResource(R.string.tv_reboot_detail),
+                        icon = R.drawable.ic_refresh,
+                        onClick = { confirmingReboot = true },
+                    )
+                }
             }
         }
     } else if (settings.loaded && !settings.loading) {
         NothingNote()
     }
+    if (confirmingCloseApps) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmingCloseApps = false },
+            title = { Text(stringResource(R.string.tv_close_apps)) },
+            text = { Text(stringResource(R.string.tv_close_apps_confirm)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirmingCloseApps = false
+                        controller.closeTvApps()
+                    },
+                ) { Text(stringResource(R.string.tv_close_apps_action)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmingCloseApps = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
+    if (confirmingReboot) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmingReboot = false },
+            title = { Text(stringResource(R.string.tv_reboot_confirm_title)) },
+            text = { Text(stringResource(R.string.tv_reboot_confirm_body)) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        confirmingReboot = false
+                        controller.rebootTv()
+                    },
+                ) { Text(stringResource(R.string.tv_reboot_action)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmingReboot = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
+
+/** Illumination LED modes in words, by the value Sony's `setLEDIndicatorStatus` takes. */
+@Composable
+internal fun ledIndicatorModes(): List<Pair<String, String>> = listOf(
+    io.kud.tutti.protocol.bravia.LedIndicatorStatus.MODE_AUTO to stringResource(R.string.tv_led_auto),
+    io.kud.tutti.protocol.bravia.LedIndicatorStatus.MODE_SIMPLE to stringResource(R.string.tv_led_simple),
+    io.kud.tutti.protocol.bravia.LedIndicatorStatus.MODE_DARK to stringResource(R.string.tv_led_dark),
+    io.kud.tutti.protocol.bravia.LedIndicatorStatus.MODE_OFF to stringResource(R.string.tv_led_off),
+)
 
 @Composable
 private fun AboutPage(state: TuttiUiState) {

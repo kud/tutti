@@ -19,4 +19,9 @@
     <string name="auto_night_from">From</string>
     <string name="auto_night_until">Until</string>
     <string name="auto_night_same">Start and end are the same time, so it never applies. Pick two different times.</string>
+    <string name="auto_scenes_group">Scenes follow apps</string>
+    <string name="auto_scenes_hint">When one of these apps opens on the TV, tutti applies its scene’s picture and soundbar settings automatically.</string>
+    <string name="auto_scenes_none">No scene</string>
+    <string name="auto_scenes_suggest">Apply smart defaults</string>
+    <string name="auto_scenes_suggest_detail">Links film apps to Cinema, music apps to Music, and catch-up apps to Evening series</string>
 </resources>
