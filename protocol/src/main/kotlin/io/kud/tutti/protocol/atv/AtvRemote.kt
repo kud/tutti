@@ -439,7 +439,16 @@ class AtvRemote(
         drainTyping()
     }
 
-    suspend fun launch(link: String): Boolean = send(RemoteMessages.appLink(link))
+    suspend fun launch(link: String): Boolean {
+        val ok = send(RemoteMessages.appLink(link))
+        if (ok) dismissField()
+        return ok
+    }
+
+    /** Clears a remembered TV text field when the user has navigated away from it on the remote. */
+    fun dismissField() {
+        mutableState.update { if (it.ime != null) it.copy(ime = null).fieldGone() else it }
+    }
 
 
     private suspend fun send(message: RemoteMessage): Boolean {

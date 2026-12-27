@@ -7,10 +7,13 @@ import io.kud.tutti.protocol.atv.proto.remote.RemoteImeKeyInject
 import io.kud.tutti.protocol.atv.proto.remote.RemoteImeObject
 import io.kud.tutti.protocol.atv.proto.remote.RemoteImeShowRequest
 import io.kud.tutti.protocol.atv.proto.remote.RemoteMessage
+import io.kud.tutti.protocol.atv.proto.remote.RemoteStart
 import io.kud.tutti.protocol.atv.proto.remote.RemoteTextFieldStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -334,5 +337,60 @@ class ImeClearTest {
         state = deliverAll(tv, repair.state, repair.messages, now = repairAt + 50L)
         assertEquals("hjgt the", tv.text, "reconcileSync automatically converged the TV back to the phone text")
         assertFalse(RemoteSession.needsSyncRepair(state))
+    }
+
+    @Test
+    fun `empty show_request or counterless key_inject without field closes the open TV field`() {
+        val tv = ClearTv(text = "dune")
+        val open = startInsert(tv)
+        assertNotNull(open.ime)
+
+        val closedByShow = session.reduce(
+            open,
+            RemoteMessage(remote_ime_show_request = RemoteImeShowRequest(remote_text_field_status = null)),
+        ).state
+        assertNull(closedByShow.ime)
+
+        val closedByInject = session.reduce(
+            open,
+            RemoteMessage(
+                remote_ime_key_inject = RemoteImeKeyInject(
+                    app_info = RemoteAppInfo(counter = 0, app_package = "com.example.tv"),
+                    text_field_status = null,
+                ),
+            ),
+        ).state
+        assertNull(closedByInject.ime)
+
+        val closedByStandby = session.reduce(
+            open,
+            RemoteMessage(remote_start = RemoteStart(started = false)),
+        ).state
+        assertNull(closedByStandby.ime)
+    }
+
+    @Test
+    fun `definitive exit and media keys clear a stale TV text field immediately`() {
+        val open = startInsert(ClearTv(text = "dune"))
+        assertNotNull(open.ime)
+        for (key in listOf(V2Key.HOME, V2Key.SETTINGS, V2Key.TV_INPUT, V2Key.MEDIA_PLAY_PAUSE, V2Key.MEDIA_PLAY)) {
+            assertNull(session.onKeySent(open, key).ime, "key $key must close stale IME field")
+        }
+    }
+
+    @Test
+    fun `single Back keeps the field open while a second consecutive Back closes it`() {
+        val open = startInsert(ClearTv(text = "dune"))
+        val afterFirstBack = session.onKeySent(open, V2Key.BACK)
+        assertNotNull(afterFirstBack.ime, "first Back may only dismiss the TV on-screen keyboard")
+        assertEquals(1, afterFirstBack.imeBackCount)
+
+        // Typing resets the Back counter.
+        val afterType = session.type(afterFirstBack, "dune 2", now = 1_000L).state
+        assertEquals(0, afterType.imeBackCount)
+
+        // Two consecutive Back presses close the stale field.
+        val afterSecondBack = session.onKeySent(afterFirstBack, V2Key.BACK)
+        assertNull(afterSecondBack.ime, "second consecutive Back leaves the search box")
     }
 }

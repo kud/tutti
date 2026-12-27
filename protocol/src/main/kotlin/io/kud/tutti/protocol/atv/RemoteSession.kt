@@ -22,7 +22,7 @@ internal fun RemoteState.fieldGone(): RemoteState = copy(
     imeProbing = false, echoImeCounter = null, echoFieldCounter = null, imeDeaf = false, imeTrial = null, imeSentAt = null,
     imeLastTypedAt = null, imeSentHistory = emptyList(),
     imeClearing = false, imeClearTryRange = false, imeClearAttempts = 0, imeClearExpectedLen = 0, imeClearDrainMs = 0L,
-    imeSyncDrainMs = 0L, imeRepairAttempts = 0,
+    imeSyncDrainMs = 0L, imeRepairAttempts = 0, imeBackCount = 0,
     tvText = "", tvSaid = "", tvCaretEnd = 0, caretOff = false, keyed = "", keyedAsked = "",
 )
 
@@ -132,6 +132,8 @@ data class RemoteState(
     val imeSyncDrainMs: Long = 0L,
     /** Automatic reconciliation passes attempted after the TV settled with text differing from [ime]. */
     val imeRepairAttempts: Int = 0,
+    /** Consecutive TV Back presses sent while [ime] is open with no typing or TV echo in between. */
+    val imeBackCount: Int = 0,
     /** Edits out while [imeStyle] is learnt from the TV's answer; typing never waits for it. */
     val imeTrial: ImeTrial? = null,
     /** When the oldest edit the TV hasn't answered went out (ms, caller's clock). */
@@ -225,7 +227,12 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 ownImeCounter = injectIme.takeIf { it != 0 },
                 ownFieldCounter = injectField.takeIf { it != 0 },
             )
-            val status = inject.text_field_status ?: return RemoteStep(counted)
+            val status = inject.text_field_status
+            if (status == null) {
+                // An inject with no field status and no active IME session counter (0) while a field
+                // was open reports returning to non-text UI inside the same app: close the field.
+                return RemoteStep(if (counted.ime != null && injectIme == 0) counted.copy(ime = null).fieldGone() else counted)
+            }
             // A field in the inject is the TV's keyboard starting on it: the field is focused
             // even if no show request follows, so it opens the keyboard view like one. A TV that
             // only sent this left the view shut and the first letter went out as a key press
@@ -244,6 +251,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 return RemoteStep(
                     counted.copy(
                         imeSession = true,
+                        imeBackCount = 0,
                         tvText = if (!base.imeSession) status.value_ else base.tvText,
                         tvSaid = if (!base.imeSession) status.value_ else base.tvSaid,
                     ),
@@ -265,7 +273,9 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         }
         message.remote_ime_show_request?.let { show ->
             val field = show.remote_text_field_status
-            if (field == null) return RemoteStep(state)
+            if (field == null) {
+                return RemoteStep(if (state.ime != null) state.copy(ime = null).fieldGone() else state)
+            }
             val ime = state.ime
             val sameFieldCounter = ime != null && field.counter_field == state.fieldCounter
             val sameText = ime != null && field.value_.isNotEmpty() && (
@@ -361,7 +371,10 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             if (latest == null) return RemoteStep(counted)
             return heard(counted, latest.value_, latest.start, latest.end, now, holding)
         }
-        message.remote_start?.let { return RemoteStep(state.copy(powered = it.started)) }
+        message.remote_start?.let {
+            val next = state.copy(powered = it.started)
+            return RemoteStep(if (!it.started && next.ime != null) next.copy(ime = null).fieldGone() else next)
+        }
         message.remote_set_volume_level?.let {
             return RemoteStep(state.copy(volume = TvVolume(it.volume_level, it.volume_max, it.volume_muted)))
         }
@@ -396,15 +409,40 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
     }
 
     /**
-     * A navigation key sent directly via [AtvRemote.sendKey] may move the caret off the end of the
-     * TV's focused text field. Marking [RemoteState.caretOff] ensures the next insert or delete
-     * sends `MOVE_END` first rather than leaving trailing characters behind.
+     * Tracks keys sent directly via [AtvRemote.sendKey] while a TV text field is remembered:
+     * - Navigation keys mark [RemoteState.caretOff] so the next edit sends `MOVE_END` first.
+     * - Definitive exit/media keys (`HOME`, `SETTINGS`, `TV_INPUT`, `MEDIA_*`, etc.) clear the
+     *   stale [RemoteState.ime] because Android TV Remote v2 often sends no close event when
+     *   leaving an input within the same app.
+     * - Consecutive `BACK` presses (first dismisses the TV keyboard, second exits the search box)
+     *   clear the stale [RemoteState.ime] when no typing or TV echo happened in between.
      */
     fun onKeySent(state: RemoteState, keyCode: Int): RemoteState {
         if (state.ime == null) return state
         return when (keyCode) {
             V2Key.DPAD_LEFT, V2Key.DPAD_RIGHT, V2Key.DPAD_UP, V2Key.DPAD_DOWN, V2Key.MOVE_HOME ->
-                state.copy(caretOff = true)
+                state.copy(caretOff = true, imeBackCount = 0)
+            V2Key.HOME,
+            V2Key.ALL_APPS,
+            V2Key.APP_SWITCH,
+            V2Key.SETTINGS,
+            V2Key.GUIDE,
+            V2Key.TV,
+            V2Key.TV_INPUT,
+            V2Key.TV_INPUT_HDMI_1,
+            V2Key.TV_INPUT_HDMI_2,
+            V2Key.TV_INPUT_HDMI_3,
+            V2Key.TV_INPUT_HDMI_4,
+            V2Key.MEDIA_PLAY_PAUSE,
+            V2Key.MEDIA_PLAY,
+            V2Key.MEDIA_STOP,
+            V2Key.MEDIA_REWIND,
+            V2Key.MEDIA_FAST_FORWARD,
+            V2Key.MEDIA_NEXT,
+            V2Key.MEDIA_PREVIOUS,
+            -> state.copy(ime = null).fieldGone()
+            V2Key.BACK ->
+                if (state.imeBackCount >= 1) state.copy(ime = null).fieldGone() else state.copy(imeBackCount = state.imeBackCount + 1)
             else -> state
         }
     }
@@ -419,7 +457,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         val firstEcho = if (now != null && sentAt != null && !state.imeAnswered) now - sentAt else state.imeFirstEchoMs
         val answered = state.copy(
             imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text, tvCaretEnd = end,
-            imeResentWith = null, imeFirstEchoMs = firstEcho, imeProbing = false,
+            imeResentWith = null, imeFirstEchoMs = firstEcho, imeProbing = false, imeBackCount = 0,
         )
         // Closed-loop Clear handling: keep the phone field empty, track what the TV actually still
         // holds in tvSaid, and immediately fall back from a failed range-clear probe to MOVE_END+DEL.
@@ -575,8 +613,8 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 imeClearDrainMs = 0L,
             )
         }
-        // Fresh user input starts a new sync-repair budget.
-        s = s.copy(imeRepairAttempts = 0)
+        // Fresh user input starts a new sync-repair budget and clears any earlier Back count.
+        s = s.copy(imeRepairAttempts = 0, imeBackCount = 0)
         // No field named yet, but the TV's keyboard gave its input-session counter: an edit first
         // (androidtvremote2 types this way), keys only if it goes unanswered. Key presses first
         // did nothing on a focused field with the TV's keyboard up (Erwann, 2026-12-18).

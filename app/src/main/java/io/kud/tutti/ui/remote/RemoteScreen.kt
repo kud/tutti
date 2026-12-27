@@ -336,6 +336,9 @@ fun RemoteScreen(
     /** One key, wherever it belongs. A key that goes nowhere bumps and says why; glyphs never change. */
     fun sendKey(code: Int): Boolean {
         if (!routed) {
+            if (code == V2Key.BACK && !input.open && input.hasField) {
+                controller.dismissTextField()
+            }
             if (wakesTv(code)) {
                 messages?.show(wakingWords)
                 controller.wakeThenKey(code)
