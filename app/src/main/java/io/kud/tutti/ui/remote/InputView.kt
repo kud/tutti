@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -532,18 +533,45 @@ fun InputView(
         ArrowBar(enabled = phase != FieldPhase.CLOSED, onKey = onKey, modifier = m)
     }
 
-    val tvBackButton: @Composable (Modifier) -> Unit = { m ->
+    val sideTvBack: @Composable (Modifier) -> Unit = { m ->
         val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
         FilledTonalButton(
             onClick = { onKey(V2Key.BACK) },
             enabled = phase != FieldPhase.CLOSED,
             interactionSource = press.interaction,
-            shape = RoundedCornerShape(22.dp),
-            modifier = m.height(BAR_HEIGHT),
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = m.fillMaxWidth(),
         ) {
-            Icon(painterResource(R.drawable.ic_tv_back), contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.keyboard_tv_back), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(painterResource(R.drawable.ic_tv_back), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.keyboard_tv_back),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    val sideEnter: @Composable (Modifier) -> Unit = { m ->
+        val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
+        Button(
+            onClick = onEnter,
+            enabled = typable,
+            interactionSource = press.interaction,
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = m.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(R.string.keyboard_enter),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 
@@ -624,20 +652,28 @@ fun InputView(
                 Spacer(Modifier.height(10.dp))
                 toolsRow(Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                // Always-visible D-pad + Enter in portrait (Erwann, 2026-12-27): fills the stage
-                // both above the open phone keyboard and full-size when the keyboard is dismissed,
-                // falling back to the slim ArrowBar only on very small screens.
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    val barReserved = BAR_HEIGHT + 18.dp
-                    val dpadSpace = (maxHeight - barReserved).coerceAtLeast(0.dp)
-                    val side = minOf(maxWidth, dpadSpace).coerceAtMost(DPAD_MAX_SIZE)
-                    val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
-                    Column(Modifier.fillMaxSize()) {
-                        Box(
-                            Modifier.weight(1f).fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (dpadFits) {
+                // Always-visible D-pad + Enter in portrait (Erwann, 2026-12-27): with the phone
+                // keyboard up, D-pad sits on the left with TV Back + Enter stacked on the right to
+                // maximise vertical space and keep the pad large; with the keyboard down, the full
+                // D-pad centres above Keyboard / TV Back / Enter.
+                if (imeVisible) {
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                    ) {
+                        val gap = 12.dp
+                        val railWidth = (maxWidth * 0.30f).coerceIn(108.dp, 132.dp)
+                        val side = minOf((maxWidth - railWidth - gap).coerceAtLeast(0.dp), maxHeight)
+                            .coerceAtMost(DPAD_MAX_SIZE)
+                        val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
+                        if (dpadFits) {
+                            Row(
+                                Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Pad(
                                     mode = PadMode.DPAD,
                                     onKey = onKey,
@@ -651,22 +687,60 @@ fun InputView(
                                     onModeChange = null,
                                     modifier = Modifier.size(side),
                                 )
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .height(side),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    sideTvBack(Modifier.weight(1f))
+                                    sideEnter(Modifier.weight(1.25f))
+                                }
                             }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (imeVisible) {
-                                if (dpadFits) {
-                                    tvBackButton(Modifier.weight(1f))
-                                    enter(Modifier.weight(1.25f))
-                                } else {
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
                                     arrows(Modifier.weight(1f))
                                     enter(Modifier.width(ENTER_WIDTH))
                                 }
-                            } else {
+                            }
+                        }
+                    }
+                } else {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val barReserved = BAR_HEIGHT + 18.dp
+                        val dpadSpace = (maxHeight - barReserved).coerceAtLeast(0.dp)
+                        val side = minOf(maxWidth, dpadSpace).coerceAtMost(DPAD_MAX_SIZE)
+                        val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
+                        Column(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (dpadFits) {
+                                    Pad(
+                                        mode = PadMode.DPAD,
+                                        onKey = onKey,
+                                        onSelectHold = onSelectHold,
+                                        onDirectionHold = onDirectionHold,
+                                        onHoldRenew = onHoldRenew,
+                                        onPlayPause = { onKey(V2Key.MEDIA_PLAY_PAUSE) },
+                                        onVolumeStep = {},
+                                        onSkip = { onKey(skipKey(it)) },
+                                        onModeChange = null,
+                                        modifier = Modifier.size(side),
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 showKeyboard(Modifier.weight(1f))
                                 tvBackIconButton()
                                 enter(Modifier.weight(1f))
