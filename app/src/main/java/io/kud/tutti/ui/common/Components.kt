@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
@@ -95,6 +96,8 @@ fun TonalRoundButton(
      * one tone and rounded tile, at the width the caller gives, this name under the glyph.
      */
     pinLabel: String? = null,
+    /** Optional custom glyph renderer (e.g. morphing vector strokes) that inherits the button's animated [Color]. */
+    iconContent: (@Composable (tint: Color) -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val haptics = rememberFeedback()
@@ -165,11 +168,22 @@ fun TonalRoundButton(
                 onLongClick = if (longPress) onLongClick else null,
                 onClick = if (unreachable) nudge::poke else onClick,
             )
-            .then(if (stateDescription != null) Modifier.semantics { this.stateDescription = stateDescription } else Modifier),
+            .then(
+                if (stateDescription != null || (pinLabel == null && iconContent != null)) {
+                    Modifier.semantics {
+                        if (stateDescription != null) this.stateDescription = stateDescription
+                        if (pinLabel == null && iconContent != null) this.contentDescription = contentDescription
+                    }
+                } else {
+                    Modifier
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
         if (pinLabel != null) {
             PinKeyFace(icon, contentDescription, pinLabel, content)
+        } else if (iconContent != null) {
+            iconContent(content)
         } else {
             Icon(painterResource(icon), contentDescription = contentDescription, tint = content)
         }

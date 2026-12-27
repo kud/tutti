@@ -27,29 +27,21 @@ class PowerSleepTest {
     }
 
     @Test
-    fun powerGreetingUsesBarPhraseForSoundbarOnly() {
-        val line = pickPowerGreeting(
-            target = io.kud.tutti.controller.PowerTarget.BAR,
-            lines = listOf("Showtime.", "Hello, screen."),
-            barLine = "Sound on.",
-            lastLine = null,
-            random = kotlin.random.Random(0),
-        )
-        assertEquals("Sound on.", line)
+    fun powerIconRestMatchesStandardPowerArc() {
+        val rest = powerArcSpec(on = true, morph = 0f)
+        assertEquals(-45f, rest.startAngle, 0.001f)
+        assertEquals(270f, rest.sweepAngle, 0.001f)
+        assertEquals(12f, rest.centerY, 0.001f)
+        assertEquals(8f, rest.radius, 0.001f)
     }
 
     @Test
-    fun powerGreetingAvoidsImmediateRepeat() {
-        val lines = listOf("Showtime.", "Hello, screen.")
-        repeat(10) { seed ->
-            val next = pickPowerGreeting(
-                target = io.kud.tutti.controller.PowerTarget.TV,
-                lines = lines,
-                barLine = "Sound on.",
-                lastLine = "Showtime.",
-                random = kotlin.random.Random(seed),
-            )
-            assertEquals("Hello, screen.", next)
-        }
+    fun powerIconMorphsSymmetricallyForWakeAndSleep() {
+        val wake = powerArcSpec(on = true, morph = 1f)
+        val sleep = powerArcSpec(on = false, morph = 1f)
+        // Both smile and resting mouth stay centred around 90 degrees (bottom of the icon).
+        assertEquals(90f, wake.startAngle + wake.sweepAngle / 2f, 0.001f)
+        assertEquals(90f, sleep.startAngle + sleep.sweepAngle / 2f, 0.001f)
+        assertEquals(true, wake.sweepAngle > sleep.sweepAngle)
     }
 }

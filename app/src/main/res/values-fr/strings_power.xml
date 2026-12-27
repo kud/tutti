@@ -36,21 +36,4 @@
     <string name="gentle_off_picker_preview">Dans %1$s · le volume baisse à %2$s</string>
     <string name="gentle_off_picker_preview_tomorrow">Demain · dans %1$s · le volume baisse à %2$s</string>
     <string name="gentle_off_too_soon">Choisissez une heure au moins 2 minutes plus tard : le volume a besoin de ce temps pour baisser.</string>
-    <!-- Salut / au revoir discret lors de l’allumage ou de l’extinction -->
-    <string-array name="power_hello_lines">
-        <item>En piste.</item>
-        <item>Bonjour le salon.</item>
-        <item>Silence, on regarde.</item>
-        <item>C’est reparti.</item>
-        <item>Et la lumière fut.</item>
-    </string-array>
-    <string-array name="power_bye_lines">
-        <item>Bonne nuit, l’écran.</item>
-        <item>Au prochain épisode.</item>
-        <item>Et… coupez.</item>
-        <item>Rideau. À bientôt.</item>
-        <item>Extinction des feux.</item>
-    </string-array>
-    <string name="power_bar_hello">En musique.</string>
-    <string name="power_bar_bye">Silence radio.</string>
 </resources>
