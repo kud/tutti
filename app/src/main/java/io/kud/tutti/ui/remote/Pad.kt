@@ -465,10 +465,17 @@ fun Pad(
             } + gestureActions
         }
     }
-    // One surface in both modes, the same box, corner and tone (Erwann, 2026-10-24: "D-pad et
-    // touchpad" the same size): switching modes changes what is on it, never its size. In D-pad
-    // mode the disc sits on it a tone up, and the whole surface answers (dpadZone).
-    val surfaceColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    // One surface in both modes, the same box and corner (Erwann, 2026-10-24: "D-pad et
+    // touchpad" the same size): switching modes changes what is on it, never its size. Touchpad
+    // wears a subtle blend of the D-pad center's secondaryContainer so it stays calm while linking
+    // visually to the OK disc; in D-pad mode the outer surface stays neutral behind the raised disc.
+    val scheme = MaterialTheme.colorScheme
+    val restSurfaceColor = if (mode == PadMode.TOUCHPAD) {
+        lerp(scheme.surfaceContainerHigh, scheme.secondaryContainer, 0.16f)
+    } else {
+        scheme.surfaceContainerHigh
+    }
+    val cueColor = scheme.onSecondaryContainer
 
     // The launch intro's ring becomes this surface, in either mode: it reads its box and corner.
     val introAnchors = LocalIntroAnchors.current
@@ -489,7 +496,7 @@ fun Pad(
     // sends (the chevrons, OK, the switch) fades to DOWN_INK, so the big pad reads as waiting, not
     // broken and not an editor's empty place. Opacity alone, which is also its reduced-motion form.
     val live by animateFloatAsState(if (down) DOWN_INK else 1f, linkFade(down), label = "padLive")
-    val surface by animateColorAsState(if (down) downFill(surfaceColor) else surfaceColor, linkFade(down), label = "padSurface")
+    val surface by animateColorAsState(if (down) downFill(restSurfaceColor) else restSurfaceColor, linkFade(down), label = "padSurface")
     BoxWithConstraints(
         modifier = modifier
             .then(touchpadAnchor)
@@ -497,6 +504,21 @@ fun Pad(
             .background(surface)
             .then(semanticsModifier)
             .drawBehind {
+                val touchpadAlpha = (1f - faceShown).coerceIn(0f, 1f) * live
+                if (touchpadAlpha > 0.01f) {
+                    // Subtle tactile center anchor echoing the D-pad's OK disc without turning the pad into a bright slab.
+                    drawCircle(
+                        color = cueColor.copy(alpha = 0.14f * touchpadAlpha),
+                        radius = 3.dp.toPx(),
+                        center = center,
+                    )
+                    drawCircle(
+                        color = cueColor.copy(alpha = 0.07f * touchpadAlpha),
+                        radius = 16.dp.toPx(),
+                        center = center,
+                        style = Stroke(width = 1.dp.toPx()),
+                    )
+                }
                 if (glow.isSpecified && glowAlpha.value > 0f) {
                     drawCircle(
                         brush = Brush.radialGradient(

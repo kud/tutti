@@ -41,11 +41,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.BottomSheetScaffold
@@ -576,130 +582,98 @@ fun RemoteScreen(
                 )
                 return@AnimatedContent
             }
-            Column(
+            BoxWithConstraints(
                 Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .padding(bottom = remoteFloor),
             ) {
-                // One bar at every width (TopBar.kt; Erwann, 2026-10-25): the chip, the "⋮" against it,
-                // a clear gap, then Power at the far edge.
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // The chip's "On the TV" line steps aside while the card below says it.
-                    SystemChip(state, onClick = { connectionsSheet = true }, modifier = Modifier.weight(1f), showNow = !cardShown)
-                    val rows = targetRows(targets)
-                    if (linkIndicatorShown(targets.link)) {
-                        Spacer(Modifier.width(4.dp))
-                        LinkIndicator(targets.link)
-                    }
-                    if (targetChipShown(rows)) {
-                        currentTarget(rows)?.let { current ->
-                            Spacer(Modifier.width(4.dp))
-                            TargetChip(current, onOpen = { targetSheet = true })
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    TopBarOverflow(
-                        // Apps and Keys are pins he may drop: the ⋮ offers each one the dock no longer holds.
-                        onApps = if (state.dock.holds(DockAction.OpenApps)) null else ({ sheet2 = RemoteSheet.APPS }),
-                        onKeys = if (state.dock.holds(DockAction.OpenKeys)) null else ({ sheet2 = RemoteSheet.KEYS }),
-                        // So are the remote's keys that open something of tutti's (the row until 2026-10-29).
-                        // Back, Home, Play/Pause, Info, Subtitles, Guide and TV settings stay in Keys.
-                        onMic = if (state.dock.holds(DockAction.Remote(RowButton.VOICE))) null else ({ sheet2 = RemoteSheet.VOICE }),
-                        onKeyboard = if (state.dock.holds(DockAction.Remote(RowButton.KEYBOARD))) null else ({ input = InputRules.keyboardKey(input) }),
-                        onInput = if (state.dock.holds(DockAction.Remote(RowButton.INPUT))) null else ({ sheet2 = RemoteSheet.INPUTS }),
-                        onScenes = onOpenScenes,
-                        onEditDock = { onEditingChange(true) },
-                        onSettings = onOpenSettings,
-                        onGestures = { gesturesSheet = true },
-                        update = update,
-                        notice = updateNotice,
-                        onUpdate = onUpdate,
+                val landscape = isLandscapeRemote(maxWidth.value, maxHeight.value)
+                val padOnRight = layout.hand.padOnRight
+                val density = LocalDensity.current
+                val padLink = state.controlLink(Owner.TV)
+                val padReason = controlLinkReason(padLink, Owner.TV, state)
+                val pointer = @Composable { m: Modifier ->
+                    PointerPad(
+                        mode = btMode,
+                        onMove = { steps, buttons -> target.move(steps, buttons) },
+                        onClick = target::click,
+                        onNextMode = { pickPadMode(nextPadMode(btMode, bluetooth = true)) },
+                        onPickMode = ::pickPadMode,
+                        modifier = m.semantics { traversalIndex = 0f },
+                        stripOnLeft = !padOnRight,
+                        down = targets.link == RemoteLink.NONE,
+                        connecting = targets.hidConnectingTo != null && targets.hidConnectingTo == targets.target?.id,
+                        downReason = btDownReason,
+                        gyroReason = gyroWhy,
+                        onButtonsChange = target::setMouseButtons,
+                        onRetry = target::reconnectBluetooth,
                     )
-                    Spacer(Modifier.width(POWER_GAP_DP.dp))
-                    // Waking a sleeping TV takes seconds: a turning ring says so (not a colour), and the label follows.
-                    // The ring keeps the loading rules: not before 150 ms, then at least 400 ms; held still when motion is reduced.
-                    val wakingRing = rememberWaiting(state.waking)
-                    // The short press switches the TV only (the bar alone without a TV), so the button shows that device's power.
-                    val shortPowered = if (state.devices.tv != null) tvPowered(state) else barPowered(state)
-                    val powerTimerLabel = gentleTimer?.let { timer ->
-                        if (timer.episode) {
-                            stringResource(R.string.gentle_off_episode_running)
+                }
+                val pad = @Composable { m: Modifier ->
+                    if (pointerPad) pointer(m) else Pad(
+                        down = if (routed) targets.link == RemoteLink.NONE else padLink.down,
+                        downReason = if (routed) btDownReason else padReason,
+                        mode = if (routed) PadMode.DPAD else state.prefs.padMode,
+                        onKey = { if (routed || !tvAsleepAlone(it)) sendKey(it) },
+                        onSelectHold = { down -> if (!down || routed || !tvAsleepAlone()) holdSelect(down) },
+                        onDirectionHold = { code, down -> if (!down || routed || !tvAsleepAlone(code)) holdDirection(code, down) else false },
+                        onHoldRenew = ::renewHold,
+                        onPlayPause = { if (routed || !tvAsleepAlone(V2Key.MEDIA_PLAY_PAUSE)) sendKey(V2Key.MEDIA_PLAY_PAUSE) },
+                        onVolumeStep = controller::volumeStep,
+                        onSkip = { if (routed || !tvAsleepAlone()) sendKey(skipKey(it)) },
+                        onModeChange = if (routed) {
+                            { pickPadMode(it) }
                         } else {
-                            val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timer.endsAt))
-                            stringResource(if (gentleOffTomorrow(gentleNow, timer.endsAt)) R.string.gentle_off_at_tomorrow else R.string.gentle_off_at, at)
-                        }
-                    }
-                    Box(contentAlignment = Alignment.Center) {
-                        TonalRoundButton(
-                            icon = R.drawable.ic_power,
-                            contentDescription = stringResource(if (state.waking) R.string.power_waking else R.string.action_power),
-                            onClick = {
-                                if (state.devices.tv != null || state.devices.bar != null) {
-                                    pulsePower(on = shortPowered != true)
+                            controller::setPadMode
+                        },
+                        volume = state.volume.takeIf { state.bar.connected },
+                        volumeCap = state.volumeCap,
+                        volumeLandmarks = state.volumeLandmarks,
+                        switchOnLeft = layout.hand.switchOnLeft,
+                        keyboardWaiting = input.fieldWaiting,
+                        onOpenKeyboard = {
+                            input = InputRules.keyboardKey(input)
+                        },
+                        modifier = m
+                            .semantics { traversalIndex = 0f }
+                            // A swipe from the pad's outer edge steps rather than going back.
+                            .systemGestureExclusion { coords ->
+                                val px = coords.size
+                                with(density) {
+                                    padEdgeExclusion(
+                                        width = px.width.toFloat(),
+                                        height = px.height.toFloat(),
+                                        edgeOnRight = padOnRight,
+                                        strip = PAD_EXCLUSION_STRIP.dp.toPx(),
+                                        tall = PAD_EXCLUSION_TALL.dp.toPx(),
+                                    )
                                 }
-                                controller.power()
                             },
-                            // TV only, soundbar only or both (Erwann, 2026-10-24), and the gentle switch-off timer:
-                            // offered whenever any device is set up, bar-only included.
-                            onLongClick = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
-                            onLongClickLabel = stringResource(
-                                when {
-                                    state.devices.tv != null && state.devices.bar != null -> R.string.power_long_label
-                                    state.devices.tv != null -> R.string.power_long_label_tv
-                                    else -> R.string.gentle_off_menu
-                                },
-                            ),
-                            // Long press opens PowerSheet directly, so a floating tooltip above Power would be redundant.
-                            showLongClickTag = false,
-                            feedback = FeedbackEvent.SELECT,
-                            active = shortPowered == true,
-                            size = 52.dp,
-                            // Unknown power says nothing rather than "Off"; an active countdown joins the state.
-                            stateDescription = powerStateDescription(
-                                shortPowered?.let { stringResource(if (it) R.string.toggle_state_on else R.string.toggle_state_off) },
-                                powerTimerLabel,
-                            ),
-                            iconContent = { tint -> PowerMorphIcon(pulse = powerPulse, tint = tint) },
-                        )
-                        // Box scope inside a Row: the plain overload, named, so the Row's one isn't picked.
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = wakingRing.spinner,
-                            enter = fadeIn(Motion.fade()),
-                            exit = fadeOut(Motion.exit()),
-                            modifier = Modifier.matchParentSize(),
-                        ) {
-                            if (LocalReducedMotion.current) {
-                                CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.fillMaxSize(), strokeWidth = 3.dp)
-                            } else {
-                                CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 3.dp)
-                            }
-                        }
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = powerTimerBadgeShown(gentleTimer != null, wakingRing.spinner),
-                            enter = fadeIn(Motion.fade()),
-                            exit = fadeOut(Motion.exit()),
-                            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
-                        ) {
-                            PowerTimerBadge()
-                        }
-                    }
-                }
-
-                // Android 17 shut the LAN behind its runtime permission (LocalNetworkRules): said
-                // once here, its step next, so the remote never reads as alive while links die.
-                if (state.lanPermissionMissing && (state.devices.tv != null || state.devices.bar != null)) {
-                    LanBanner(
-                        asks = !lanCantAsk,
-                        onAllow = { askLanAccess() },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
                 }
-
-                if (layout.scenes) {
+                // The rail fills the row: the pad's height, top and foot, the same in either mode
+                // (Erwann, 2026-10-24: "la taille du volume devrait être toujours la même").
+                val rail = @Composable {
+                    VolumeRail(
+                        volume = state.volume,
+                        cap = state.volumeCap,
+                        muted = state.muted,
+                        enabled = state.bar.connected,
+                        canStep = state.bar.connected || state.links.tv == Link.ONLINE,
+                        onVolume = controller::setVolume,
+                        onStep = controller::volumeStep,
+                        onMute = controller::toggleMute,
+                        modifier = Modifier.semantics { traversalIndex = 1f },
+                        guardLine = state.volumeGuardLine,
+                        landmarks = state.volumeLandmarks,
+                        onOpenLevel = {
+                            haptics.click()
+                            volumeSheet = true
+                        },
+                    )
+                }
+                val scenesStrip = @Composable { hPadding: androidx.compose.ui.unit.Dp, mod: Modifier ->
                     SceneStrip(
                         scenes = state.scenes,
                         onApply = { controller.applyScene(it) },
@@ -714,249 +688,366 @@ fun RemoteScreen(
                         downReason = { scene ->
                             state.downOwner(sceneOwners(scene))?.let { (owner, link) -> controlLinkReason(link, owner, state) }
                         },
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        horizontalPadding = hPadding,
+                        modifier = mod,
+                    )
+                }
+                val dockBlock = @Composable { hPadding: androidx.compose.ui.unit.Dp ->
+                    Dock(
+                        state = state,
+                        onRun = { _, slot ->
+                            // A bar toggle with no bar to answer is refused, not guessed: the Sound
+                            // tile's bump, and the pin's dashed badge already says why.
+                            when (pinToggle(slot.primary, state.bar, state.devices.bar != null)) {
+                                PinToggle.Unreachable, PinToggle.NoBar -> haptics.bump()
+                                else -> when (val action = slot.primary) {
+                                    // Apps and Keys are pins now (2026-10-28): they open their sheet here.
+                                    DockAction.OpenApps -> sheet2 = RemoteSheet.APPS
+                                    DockAction.OpenKeys -> sheet2 = RemoteSheet.KEYS
+                                    // A pinned key follows the target like the remote's own keys.
+                                    is DockAction.Key -> if (routed && !action.long) sendKey(action.keyCode) else controller.run(action)
+                                    null -> Unit
+                                    else -> controller.run(action)
+                                }
+                            }
+                        },
+                        onEdit = { index ->
+                            picker = PickerTarget.Edit(index)
+                        },
+                        // An empty dock's one way in: the same editor as ⋮ › Edit dock and Settings.
+                        onCustomise = { onEditingChange(true) },
+                        onRunSecondary = { _, action ->
+                            haptics.click()
+                            when (action) {
+                                DockAction.OpenApps -> sheet2 = RemoteSheet.APPS
+                                DockAction.OpenKeys -> sheet2 = RemoteSheet.KEYS
+                                else -> controller.run(action)
+                            }
+                        },
+                        horizontalPadding = hPadding,
+                        // The remote's own keys, the row until 2026-10-29: the same live key, drawn as a pin.
+                        remoteKey = { button, keyModifier ->
+                            LiveRowButton(
+                                button = button,
+                                state = state,
+                                controller = controller,
+                                haptics = haptics,
+                                fieldWaiting = input.fieldWaiting,
+                                onKeyboard = { input = InputRules.keyboardKey(input) },
+                                onSecondary = ::secondary,
+                                size = ROW_BUTTON,
+                                onKey = ::sendKey,
+                                keyDown = ::keyDown,
+                                keyDownReason = computerUnavailable,
+                                keyMeaning = ::keyMeaning,
+                                onInputs = { sheet2 = RemoteSheet.INPUTS },
+                                modifier = keyModifier,
+                                pin = true,
+                            )
+                        },
                     )
                 }
 
-                // The thumb reaches about half the screen (Erwann, 2026-10-24): the pad and the rail
-                // stand low, one height side by side, the mode switch a glyph on the pad's corner,
-                // and the free room goes above them to the card (placePad). One size (Erwann, 2026-10-30).
-                val large = layout.padOnScreen == PadSize.LARGE
-                val railGap = if (large) 8.dp else 12.dp
-                val showing = heldCardShowing(state)
                 Column(
                     Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = if (large) 8.dp else 16.dp),
-                ) {
-                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val place = placePad(maxHeight.value, (maxWidth - railGap - RAIL_WIDTH).value, layout.padOnScreen, LocalDensity.current.fontScale, pointer = pointerPad)
-                        val shown = showing?.takeIf { place.card.size != CardSize.HIDDEN }
-                        SideEffect { cardShown = shown != null }
-                        // The card centres in the room above the pad (Erwann, 2026-10-24: the band
-                        // must read as meant, not as a void), full width less 16 dp margins.
-                        if (shown != null) {
-                            Box(
+                        .fillMaxSize()
+                        .then(
+                            if (landscape) {
+                                Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            } else {
                                 Modifier
-                                    .align(Alignment.TopStart)
-                                    .fillMaxWidth()
-                                    .height(place.cardRoom.dp)
-                                    .padding(horizontal = if (large) 8.dp else 0.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                NowShowingCard(
-                                    showing = shown,
-                                    fit = place.card,
-                                    tvName = state.devices.tv?.name.orEmpty(),
-                                    appIcons = state.appIcons,
-                                    // The TV alone; the bar plays on (CEC may still move it to the TV input).
-                                    onWakeTv = { controller.power(PowerTarget.TV, on = true) },
-                                    waking = state.waking,
-                                    cast = castNowPlaying,
-                                    timer = gentleTimer?.let { timer ->
-                                        stringResource(
-                                            if (gentleOffTomorrow(gentleNow, timer.endsAt)) R.string.gentle_off_card_tomorrow else R.string.gentle_off_card,
-                                            android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timer.endsAt)),
-                                            gentleOffSpan(gentleNow, timer.endsAt),
-                                        )
-                                    },
-                                    onOpen = when (cardTap(shown, targets.computerOnInput != null)) {
-                                        CardTap.PLAYBACK -> {
-                                            {
-                                                haptics.click()
-                                                playbackFor = shown
-                                            }
-                                        }
-                                        CardTap.CONTROL_COMPUTER -> {
-                                            {
-                                                haptics.click()
-                                                targets.computerOnInput?.let { target.setTarget(it.id) }
-                                            }
-                                        }
-                                        CardTap.NONE -> null
-                                    },
-                                    controls = targets.computerOnInput?.name?.takeIf { cardTap(shown, true) == CardTap.CONTROL_COMPUTER },
-                                    onActions = cardActionsApp(shown)?.let {
-                                        {
-                                            haptics.longPress()
-                                            actionsFor = shown
-                                        }
-                                    },
-                                )
+                            },
+                        ),
+                ) {
+                    // One bar at every width (TopBar.kt; Erwann, 2026-10-25): the chip, the "⋮" against it,
+                    // a clear gap, then Power at the far edge.
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 16.dp,
+                                end = 12.dp,
+                                top = if (landscape) 2.dp else 8.dp,
+                                bottom = if (landscape) 4.dp else 8.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // The chip's "On the TV" line steps aside while the card below says it.
+                        SystemChip(state, onClick = { connectionsSheet = true }, modifier = Modifier.weight(1f), showNow = !cardShown)
+                        val rows = targetRows(targets)
+                        if (linkIndicatorShown(targets.link)) {
+                            Spacer(Modifier.width(4.dp))
+                            LinkIndicator(targets.link)
+                        }
+                        if (targetChipShown(rows)) {
+                            currentTarget(rows)?.let { current ->
+                                Spacer(Modifier.width(4.dp))
+                                TargetChip(current, onOpen = { targetSheet = true })
                             }
                         }
-                        // The hand picks the pad's side once (Erwann, 2026-10-24: right by default): the pad
-                        // under that thumb, the rail on the other side, the switch in the pad's corner facing
-                        // the rail. TalkBack always reads the pad, then the rail, whichever side each stands on.
-                        val padOnRight = layout.hand.padOnRight
-                        val density = LocalDensity.current
-                        val padLink = state.controlLink(Owner.TV)
-                        val padReason = controlLinkReason(padLink, Owner.TV, state)
-                        val pointer = @Composable { m: Modifier ->
-                            PointerPad(
-                                mode = btMode,
-                                onMove = { steps, buttons -> target.move(steps, buttons) },
-                                onClick = target::click,
-                                onNextMode = { pickPadMode(nextPadMode(btMode, bluetooth = true)) },
-                                onPickMode = ::pickPadMode,
-                                modifier = m.semantics { traversalIndex = 0f },
-                                stripOnLeft = !padOnRight,
-                                down = targets.link == RemoteLink.NONE,
-                                connecting = targets.hidConnectingTo != null && targets.hidConnectingTo == targets.target?.id,
-                                downReason = btDownReason,
-                                gyroReason = gyroWhy,
-                                onButtonsChange = target::setMouseButtons,
-                                onRetry = target::reconnectBluetooth,
-                            )
+                        Spacer(Modifier.width(4.dp))
+                        TopBarOverflow(
+                            // Apps and Keys are pins he may drop: the ⋮ offers each one the dock no longer holds.
+                            onApps = if (state.dock.holds(DockAction.OpenApps)) null else ({ sheet2 = RemoteSheet.APPS }),
+                            onKeys = if (state.dock.holds(DockAction.OpenKeys)) null else ({ sheet2 = RemoteSheet.KEYS }),
+                            // So are the remote's keys that open something of tutti's (the row until 2026-10-29).
+                            // Back, Home, Play/Pause, Info, Subtitles, Guide and TV settings stay in Keys.
+                            onMic = if (state.dock.holds(DockAction.Remote(RowButton.VOICE))) null else ({ sheet2 = RemoteSheet.VOICE }),
+                            onKeyboard = if (state.dock.holds(DockAction.Remote(RowButton.KEYBOARD))) null else ({ input = InputRules.keyboardKey(input) }),
+                            onInput = if (state.dock.holds(DockAction.Remote(RowButton.INPUT))) null else ({ sheet2 = RemoteSheet.INPUTS }),
+                            onScenes = onOpenScenes,
+                            onEditDock = { onEditingChange(true) },
+                            onSettings = onOpenSettings,
+                            onGestures = { gesturesSheet = true },
+                            update = update,
+                            notice = updateNotice,
+                            onUpdate = onUpdate,
+                        )
+                        Spacer(Modifier.width(POWER_GAP_DP.dp))
+                        // Waking a sleeping TV takes seconds: a turning ring says so (not a colour), and the label follows.
+                        // The ring keeps the loading rules: not before 150 ms, then at least 400 ms; held still when motion is reduced.
+                        val wakingRing = rememberWaiting(state.waking)
+                        // The short press switches the TV only (the bar alone without a TV), so the button shows that device's power.
+                        val shortPowered = if (state.devices.tv != null) tvPowered(state) else barPowered(state)
+                        val powerTimerLabel = gentleTimer?.let { timer ->
+                            if (timer.episode) {
+                                stringResource(R.string.gentle_off_episode_running)
+                            } else {
+                                val at = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timer.endsAt))
+                                stringResource(if (gentleOffTomorrow(gentleNow, timer.endsAt)) R.string.gentle_off_at_tomorrow else R.string.gentle_off_at, at)
+                            }
                         }
-                        val pad = @Composable { m: Modifier ->
-                            if (pointerPad) pointer(m) else Pad(
-                                down = if (routed) targets.link == RemoteLink.NONE else padLink.down,
-                                downReason = if (routed) btDownReason else padReason,
-                                mode = if (routed) PadMode.DPAD else state.prefs.padMode,
-                                onKey = { if (routed || !tvAsleepAlone(it)) sendKey(it) },
-                                onSelectHold = { down -> if (!down || routed || !tvAsleepAlone()) holdSelect(down) },
-                                onDirectionHold = { code, down -> if (!down || routed || !tvAsleepAlone(code)) holdDirection(code, down) else false },
-                                onHoldRenew = ::renewHold,
-                                onPlayPause = { if (routed || !tvAsleepAlone(V2Key.MEDIA_PLAY_PAUSE)) sendKey(V2Key.MEDIA_PLAY_PAUSE) },
-                                onVolumeStep = controller::volumeStep,
-                                onSkip = { if (routed || !tvAsleepAlone()) sendKey(skipKey(it)) },
-                                onModeChange = if (routed) {
-                                    { pickPadMode(it) }
-                                } else {
-                                    controller::setPadMode
+                        Box(contentAlignment = Alignment.Center) {
+                            TonalRoundButton(
+                                icon = R.drawable.ic_power,
+                                contentDescription = stringResource(if (state.waking) R.string.power_waking else R.string.action_power),
+                                onClick = {
+                                    if (state.devices.tv != null || state.devices.bar != null) {
+                                        pulsePower(on = shortPowered != true)
+                                    }
+                                    controller.power()
                                 },
-                                volume = state.volume.takeIf { state.bar.connected },
-                                volumeCap = state.volumeCap,
-                                volumeLandmarks = state.volumeLandmarks,
-                                switchOnLeft = layout.hand.switchOnLeft,
-                                keyboardWaiting = input.fieldWaiting,
-                                onOpenKeyboard = {
-                                    input = InputRules.keyboardKey(input)
-                                },
-                                modifier = m
-                                    .semantics { traversalIndex = 0f }
-                                    // A swipe from the pad's outer edge steps rather than going back.
-                                    .systemGestureExclusion { coords ->
-                                        val px = coords.size
-                                        with(density) {
-                                            padEdgeExclusion(
-                                                width = px.width.toFloat(),
-                                                height = px.height.toFloat(),
-                                                edgeOnRight = padOnRight,
-                                                strip = PAD_EXCLUSION_STRIP.dp.toPx(),
-                                                tall = PAD_EXCLUSION_TALL.dp.toPx(),
-                                            )
-                                        }
+                                // TV only, soundbar only or both (Erwann, 2026-10-24), and the gentle switch-off timer:
+                                // offered whenever any device is set up, bar-only included.
+                                onLongClick = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
+                                onLongClickLabel = stringResource(
+                                    when {
+                                        state.devices.tv != null && state.devices.bar != null -> R.string.power_long_label
+                                        state.devices.tv != null -> R.string.power_long_label_tv
+                                        else -> R.string.gentle_off_menu
                                     },
+                                ),
+                                // Long press opens PowerSheet directly, so a floating tooltip above Power would be redundant.
+                                showLongClickTag = false,
+                                feedback = FeedbackEvent.SELECT,
+                                active = shortPowered == true,
+                                size = if (landscape) 46.dp else 52.dp,
+                                // Unknown power says nothing rather than "Off"; an active countdown joins the state.
+                                stateDescription = powerStateDescription(
+                                    shortPowered?.let { stringResource(if (it) R.string.toggle_state_on else R.string.toggle_state_off) },
+                                    powerTimerLabel,
+                                ),
+                                iconContent = { tint -> PowerMorphIcon(pulse = powerPulse, tint = tint) },
                             )
+                            // Box scope inside a Row: the plain overload, named, so the Row's one isn't picked.
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = wakingRing.spinner,
+                                enter = fadeIn(Motion.fade()),
+                                exit = fadeOut(Motion.exit()),
+                                modifier = Modifier.matchParentSize(),
+                            ) {
+                                if (LocalReducedMotion.current) {
+                                    CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.fillMaxSize(), strokeWidth = 3.dp)
+                                } else {
+                                    CircularProgressIndicator(Modifier.fillMaxSize(), strokeWidth = 3.dp)
+                                }
+                            }
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = powerTimerBadgeShown(gentleTimer != null, wakingRing.spinner),
+                                enter = fadeIn(Motion.fade()),
+                                exit = fadeOut(Motion.exit()),
+                                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                            ) {
+                                PowerTimerBadge()
+                            }
                         }
-                        // The rail fills the row: the pad's height, top and foot, the same in either mode
-                        // (Erwann, 2026-10-24: "la taille du volume devrait être toujours la même").
-                        val rail = @Composable {
-                            VolumeRail(
-                                volume = state.volume,
-                                cap = state.volumeCap,
-                                muted = state.muted,
-                                enabled = state.bar.connected,
-                                canStep = state.bar.connected || state.links.tv == Link.ONLINE,
-                                onVolume = controller::setVolume,
-                                onStep = controller::volumeStep,
-                                onMute = controller::toggleMute,
-                                modifier = Modifier.semantics { traversalIndex = 1f },
-                                guardLine = state.volumeGuardLine,
-                                landmarks = state.volumeLandmarks,
-                                onOpenLevel = {
-                                    haptics.click()
-                                    volumeSheet = true
-                                },
-                            )
+                    }
+
+                    // Android 17 shut the LAN behind its runtime permission (LocalNetworkRules): said
+                    // once here, its step next, so the remote never reads as alive while links die.
+                    if (state.lanPermissionMissing && (state.devices.tv != null || state.devices.bar != null)) {
+                        LanBanner(
+                            asks = !lanCantAsk,
+                            onAllow = { askLanAccess() },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    if (landscape) {
+                        // In landscape the Now Showing line rides inside SystemChip so pad, rail,
+                        // scenes and dock all stay live side by side at comfortable thumb size.
+                        SideEffect { cardShown = false }
+                        val padSide = @Composable { mod: Modifier ->
+                            Row(
+                                mod
+                                    .fillMaxHeight()
+                                    .semantics { isTraversalGroup = true },
+                            ) {
+                                if (padOnRight) {
+                                    rail()
+                                    Spacer(Modifier.width(10.dp))
+                                    pad(Modifier.weight(1f).fillMaxHeight())
+                                } else {
+                                    pad(Modifier.weight(1f).fillMaxHeight())
+                                    Spacer(Modifier.width(10.dp))
+                                    rail()
+                                }
+                            }
+                        }
+                        val controlsSide = @Composable { mod: Modifier ->
+                            Column(
+                                mod
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+                            ) {
+                                if (layout.scenes) {
+                                    scenesStrip(0.dp, Modifier.fillMaxWidth())
+                                }
+                                dockBlock(0.dp)
+                                if (state.dock.spare.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { onEditingChange(true) },
+                                        modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+                                    ) {
+                                        Text(stringResource(R.string.dock_spare_notice, state.dock.spare.size), style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
                         }
                         Row(
                             Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(bottom = place.below.dp)
+                                .weight(1f)
                                 .fillMaxWidth()
-                                .height(place.height.dp)
-                                .semantics { isTraversalGroup = true },
+                                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             if (padOnRight) {
-                                rail()
-                                Spacer(Modifier.width(railGap))
-                                pad(Modifier.weight(1f).fillMaxHeight())
+                                controlsSide(Modifier.weight(0.50f))
+                                padSide(Modifier.weight(0.50f))
                             } else {
-                                pad(Modifier.weight(1f).fillMaxHeight())
-                                Spacer(Modifier.width(railGap))
-                                rail()
+                                padSide(Modifier.weight(0.50f))
+                                controlsSide(Modifier.weight(0.50f))
                             }
                         }
-                    }
-                }
+                    } else {
+                        if (layout.scenes) {
+                            scenesStrip(16.dp, Modifier.padding(vertical = 4.dp))
+                        }
 
-                Spacer(Modifier.height(12.dp))
-                Dock(
-                    state = state,
-                    onRun = { _, slot ->
-                        // A bar toggle with no bar to answer is refused, not guessed: the Sound
-                        // tile's bump, and the pin's dashed badge already says why.
-                        when (pinToggle(slot.primary, state.bar, state.devices.bar != null)) {
-                            PinToggle.Unreachable, PinToggle.NoBar -> haptics.bump()
-                            else -> when (val action = slot.primary) {
-                                // Apps and Keys are pins now (2026-10-28): they open their sheet here.
-                                DockAction.OpenApps -> sheet2 = RemoteSheet.APPS
-                                DockAction.OpenKeys -> sheet2 = RemoteSheet.KEYS
-                                // A pinned key follows the target like the remote's own keys.
-                                is DockAction.Key -> if (routed && !action.long) sendKey(action.keyCode) else controller.run(action)
-                                null -> Unit
-                                else -> controller.run(action)
+                        // The thumb reaches about half the screen (Erwann, 2026-10-24): the pad and the rail
+                        // stand low, one height side by side, the mode switch a glyph on the pad's corner,
+                        // and the free room goes above them to the card (placePad). One size (Erwann, 2026-10-30).
+                        val large = layout.padOnScreen == PadSize.LARGE
+                        val railGap = if (large) 8.dp else 12.dp
+                        val showing = heldCardShowing(state)
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = if (large) 8.dp else 16.dp),
+                        ) {
+                            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                                val place = placePad(maxHeight.value, (maxWidth - railGap - RAIL_WIDTH).value, layout.padOnScreen, LocalDensity.current.fontScale, pointer = pointerPad)
+                                val shown = showing?.takeIf { place.card.size != CardSize.HIDDEN }
+                                SideEffect { cardShown = shown != null }
+                                // The card centres in the room above the pad (Erwann, 2026-10-24: the band
+                                // must read as meant, not as a void), full width less 16 dp margins.
+                                if (shown != null) {
+                                    Box(
+                                        Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .height(place.cardRoom.dp)
+                                            .padding(horizontal = if (large) 8.dp else 0.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        NowShowingCard(
+                                            showing = shown,
+                                            fit = place.card,
+                                            tvName = state.devices.tv?.name.orEmpty(),
+                                            appIcons = state.appIcons,
+                                            // The TV alone; the bar plays on (CEC may still move it to the TV input).
+                                            onWakeTv = { controller.power(PowerTarget.TV, on = true) },
+                                            waking = state.waking,
+                                            cast = castNowPlaying,
+                                            timer = gentleTimer?.let { timer ->
+                                                stringResource(
+                                                    if (gentleOffTomorrow(gentleNow, timer.endsAt)) R.string.gentle_off_card_tomorrow else R.string.gentle_off_card,
+                                                    android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(timer.endsAt)),
+                                                    gentleOffSpan(gentleNow, timer.endsAt),
+                                                )
+                                            },
+                                            onOpen = when (cardTap(shown, targets.computerOnInput != null)) {
+                                                CardTap.PLAYBACK -> {
+                                                    {
+                                                        haptics.click()
+                                                        playbackFor = shown
+                                                    }
+                                                }
+                                                CardTap.CONTROL_COMPUTER -> {
+                                                    {
+                                                        haptics.click()
+                                                        targets.computerOnInput?.let { target.setTarget(it.id) }
+                                                    }
+                                                }
+                                                CardTap.NONE -> null
+                                            },
+                                            controls = targets.computerOnInput?.name?.takeIf { cardTap(shown, true) == CardTap.CONTROL_COMPUTER },
+                                            onActions = cardActionsApp(shown)?.let {
+                                                {
+                                                    haptics.longPress()
+                                                    actionsFor = shown
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                                Row(
+                                    Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(bottom = place.below.dp)
+                                        .fillMaxWidth()
+                                        .height(place.height.dp)
+                                        .semantics { isTraversalGroup = true },
+                                ) {
+                                    if (padOnRight) {
+                                        rail()
+                                        Spacer(Modifier.width(railGap))
+                                        pad(Modifier.weight(1f).fillMaxHeight())
+                                    } else {
+                                        pad(Modifier.weight(1f).fillMaxHeight())
+                                        Spacer(Modifier.width(railGap))
+                                        rail()
+                                    }
+                                }
                             }
                         }
-                    },
-                    onEdit = { index ->
-                        picker = PickerTarget.Edit(index)
-                    },
-                    // An empty dock's one way in: the same editor as ⋮ › Edit dock and Settings.
-                    onCustomise = { onEditingChange(true) },
-                    onRunSecondary = { _, action ->
-                        haptics.click()
-                        when (action) {
-                            DockAction.OpenApps -> sheet2 = RemoteSheet.APPS
-                            DockAction.OpenKeys -> sheet2 = RemoteSheet.KEYS
-                            else -> controller.run(action)
+
+                        Spacer(Modifier.height(12.dp))
+                        dockBlock(16.dp)
+                        // Pins that didn't fit when the row joined: said once in words, until he decides.
+                        if (state.dock.spare.isNotEmpty()) {
+                            TextButton(
+                                onClick = { onEditingChange(true) },
+                                modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(R.string.dock_spare_notice, state.dock.spare.size), style = MaterialTheme.typography.labelLarge)
+                            }
                         }
-                    },
-                    // The remote's own keys, the row until 2026-10-29: the same live key, drawn as a pin.
-                    remoteKey = { button, keyModifier ->
-                        LiveRowButton(
-                            button = button,
-                            state = state,
-                            controller = controller,
-                            haptics = haptics,
-                            fieldWaiting = input.fieldWaiting,
-                            onKeyboard = { input = InputRules.keyboardKey(input) },
-                            onSecondary = ::secondary,
-                            size = ROW_BUTTON,
-                            onKey = ::sendKey,
-                            keyDown = ::keyDown,
-                            keyDownReason = computerUnavailable,
-                            keyMeaning = ::keyMeaning,
-                            onInputs = { sheet2 = RemoteSheet.INPUTS },
-                            modifier = keyModifier,
-                            pin = true,
-                        )
-                    },
-                )
-                // Pins that didn't fit when the row joined: said once in words, until he decides.
-                if (state.dock.spare.isNotEmpty()) {
-                    TextButton(
-                        onClick = { onEditingChange(true) },
-                        modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
-                    ) {
-                        Text(stringResource(R.string.dock_spare_notice, state.dock.spare.size), style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.height(12.dp))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
             }
         }
     }

@@ -36,6 +36,7 @@ import io.kud.tutti.ui.motion.Motion
 import io.kud.tutti.ui.motion.snappyOrFade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -56,16 +57,14 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -73,12 +72,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
 import io.kud.tutti.platform.data.Devices
 import io.kud.tutti.ui.common.rememberGestureHint
 import io.kud.tutti.ui.common.GestureHintBubble
+import io.kud.tutti.ui.common.SEGMENTED_PILL_SHAPE
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import io.kud.tutti.ui.common.holdForMenu
 import io.kud.tutti.platform.data.DockAction
 import io.kud.tutti.controller.TuttiController
@@ -232,9 +235,21 @@ fun SoundSheet(
             if (layout.levels.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
                 SectionLabel(stringResource(R.string.sound_section_levels), onHelp = { explaining = SoundSection.Levels })
-            }
-            for (feature in layout.levels) {
-                LevelSlider(state, feature, onLevel = { controller.setBarLevel(feature, it) })
+                val scheme = MaterialTheme.colorScheme
+                val levelsShape = RoundedCornerShape(20.dp)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .clip(levelsShape)
+                        .background(scheme.surfaceContainerHigh)
+                        .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.35f), levelsShape)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                ) {
+                    for (feature in layout.levels) {
+                        LevelSlider(state, feature, onLevel = { controller.setBarLevel(feature, it) })
+                    }
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -292,7 +307,6 @@ fun soundSheetLayout(voiceZoom: Boolean, features: List<TheatreFeature> = SOUND_
  * the setting's name, then each option as a radio button with its selected state. Unavailable,
  * the segments are disabled and the reason shows under them, never hidden.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChoiceSegments(state: TuttiUiState, feature: TheatreFeature, onSelect: (String) -> Unit, onHelp: () -> Unit, onPin: (String, String) -> Unit) {
     val kind = feature.kind as? FeatureKind.Choice ?: return
@@ -305,35 +319,24 @@ private fun ChoiceSegments(state: TuttiUiState, feature: TheatreFeature, onSelec
     val pinLabel = stringResource(R.string.pin_to_dock)
     val bumpFeedback = rememberFeedback()
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        SectionLabel(label, onHelp = onHelp, modifier = Modifier.padding(bottom = 2.dp))
-        SingleChoiceSegmentedButtonRow(
-            Modifier.fillMaxWidth().semantics { contentDescription = described },
+        SectionLabel(label, onHelp = onHelp, modifier = Modifier.padding(bottom = 4.dp))
+        SegmentedTrack(
+            enabled = reason == null,
+            modifier = Modifier.semantics { contentDescription = described },
         ) {
-            kind.options.forEachIndexed { index, option ->
+            kind.options.forEach { option ->
                 val isRefused = option in refused
-                val segmentShape = SegmentedButtonDefaults.itemShape(index, kind.options.size)
                 val optionName = "$label · ${choiceLabel(option)}"
-                SegmentedButton(
+                SegmentedOption(
+                    label = choiceLabel(option),
                     selected = option == value,
-                    // A refused option stays tappable: a tap is a retry.
-                    onClick = { if (option != value) onSelect(option) },
                     enabled = reason == null,
-                    shape = SegmentedButtonDefaults.itemShape(index, kind.options.size),
-                    icon = {
-                        if (isRefused && option != value) {
-                            Icon(painterResource(R.drawable.ic_warning), contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
-                        } else {
-                            SegmentedButtonDefaults.Icon(active = option == value)
-                        }
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                        .holdForMenu(pinLabel, segmentShape, enabled = reason == null, onRefused = bumpFeedback::bump) { onPin(option, optionName) }
-                        .then(
-                        if (isRefused) Modifier.semantics { stateDescription = refusedWord } else Modifier,
-                    ),
-                ) {
-                    Text(choiceLabel(option), maxLines = 1)
-                }
+                    refused = isRefused,
+                    onClick = { if (option != value) onSelect(option) },
+                    modifier = Modifier
+                        .holdForMenu(pinLabel, SEGMENTED_PILL_SHAPE, enabled = reason == null, onRefused = bumpFeedback::bump) { onPin(option, optionName) }
+                        .then(if (isRefused) Modifier.semantics { stateDescription = refusedWord } else Modifier),
+                )
             }
         }
         val labels = (kind.options + refused).associateWith { choiceLabel(it) }
@@ -410,14 +413,31 @@ internal fun SoundTile(state: TuttiUiState, feature: TheatreFeature, onTap: () -
     val failed = status.failed
     val shake = status.shake
     val stateLine = status.stateLine
+    val active = on && reason == null
     val scheme = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (on && reason == null) scheme.primary else scheme.surfaceContainerHigh, snappyOrFade(), label = "tile")
-    val content = if (on && reason == null) scheme.onPrimary else scheme.onSurface
+    // Calm dark-room tonal cards echoing PowerSheet: soft accent tint + hairline accent border +
+    // bright icon & filled check mark when on, instead of blinding full-saturation slabs.
+    val activeSurface = lerp(scheme.surfaceContainerHigh, scheme.primary, 0.14f)
+    val container by animateColorAsState(if (active) activeSurface else scheme.surfaceContainerHigh, snappyOrFade(), label = "tile")
+    val borderColor by animateColorAsState(
+        if (active) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.35f),
+        snappyOrFade(),
+        label = "tileBorder",
+    )
+    val iconColor by animateColorAsState(if (active) scheme.primary else scheme.onSurfaceVariant, snappyOrFade(), label = "tileIcon")
+    val labelColor = scheme.onSurface
+    val stateColor = when {
+        reason != null -> scheme.onSurfaceVariant
+        failed -> scheme.error
+        active -> scheme.primary
+        else -> scheme.onSurfaceVariant
+    }
     val interaction = remember { MutableInteractionSource() }
     val press = rememberPress(interaction, PressStyle.TILE)
     val feedback = rememberFeedback()
     val reduced = LocalReducedMotion.current
-    val corner by animateDpAsState(if (on && reason == null) 16.dp else 24.dp, if (reduced) snap() else Motion.snappy(), label = "corner")
+    val corner by animateDpAsState(if (active) 16.dp else 20.dp, if (reduced) snap() else Motion.snappy(), label = "corner")
+    val tileShape = RoundedCornerShape(corner)
     val name = stringResource(featureLabel(feature))
     val hint = explanation(feature)?.let { stringResource(it) }
     Column(
@@ -428,42 +448,55 @@ internal fun SoundTile(state: TuttiUiState, feature: TheatreFeature, onTap: () -
                 scaleX = press.scale
                 scaleY = press.scale
             }
-            .background(container, RoundedCornerShape(corner))
+            .clip(tileShape)
+            .background(container)
+            .border(if (active) 1.dp else 0.5.dp, borderColor, tileShape)
             // Long press pins it; refused like the tap while the bar is out of reach.
             .holdForMenu(stringResource(R.string.pin_to_dock), TILE_SHAPE, enabled = reason == null, onRefused = feedback::bump) { onPin(name) }
             // A disabled tile still answers: a bump, and its reason stays in view (design.md: never hidden).
             .clickable(
                 interactionSource = interaction,
-                indication = rememberTuttiIndication(TILE_SHAPE, layerColor = content),
+                indication = rememberTuttiIndication(tileShape, layerColor = labelColor),
                 role = Role.Switch,
                 onClick = { if (reason == null) onTap() else feedback.bump() },
             )
             // TalkBack: the name, its state (or why it's greyed), then what it does, as its section's "?" says it.
             .semantics { contentDescription = withHint("$name, $stateLine", hint) }
             .alpha(if (reason == null) 1f else 0.6f)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.Center,
     ) {
         // The glyph (recognition, never state) and the mark (state) share the top line, at opposite
         // corners, so the name below has the tile's whole width and never wraps at 390 dp.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(barIcon(feature.key)), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+            Icon(painterResource(barIcon(feature.key)), contentDescription = null, tint = iconColor, modifier = Modifier.size(20.dp))
             Spacer(Modifier.weight(1f))
-            TileMark(on = on, locked = reason != null, pending = status.spinner, color = content, onColor = container)
+            TileMark(
+                on = on,
+                locked = reason != null,
+                pending = status.spinner,
+                color = if (active) scheme.primary else scheme.outline,
+                onColor = scheme.onPrimary,
+            )
         }
-        Spacer(Modifier.height(4.dp))
-        Text(name, style = MaterialTheme.typography.titleSmall, color = content)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            color = labelColor,
+        )
         if (failed && reason == null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = content, modifier = Modifier.size(14.dp))
+                Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = stateColor, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.sound_tile_failed), style = MaterialTheme.typography.bodySmall, color = content, maxLines = 2)
+                Text(stringResource(R.string.sound_tile_failed), style = MaterialTheme.typography.bodySmall, color = stateColor, maxLines = 2)
             }
         } else {
             Text(
                 text = reason ?: stringResource(if (on) R.string.toggle_state_on else R.string.toggle_state_off),
                 style = MaterialTheme.typography.bodySmall,
-                color = if (reason == null) content else scheme.onSurfaceVariant,
+                color = stateColor,
                 maxLines = 2,
             )
         }

@@ -1,10 +1,24 @@
 package io.kud.tutti.ui.remote
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -16,6 +30,7 @@ import io.kud.tutti.platform.data.SecondaryButton
 import io.kud.tutti.protocol.atv.V2Key
 import io.kud.tutti.ui.common.Haptics
 import io.kud.tutti.ui.common.LocalMessages
+import io.kud.tutti.ui.common.LocalReducedMotion
 import io.kud.tutti.ui.common.TonalRoundButton
 import io.kud.tutti.ui.common.actionLabel
 
@@ -165,6 +180,7 @@ fun LiveRowButton(
                 modifier = modifier,
                 pinLabel = pinLabel,
                 stateDescription = controlLinkReason(bar, Owner.BAR, state) ?: if (muted) stringResource(R.string.volume_muted) else null,
+                iconContent = { tint -> MuteMorphIcon(muted = muted, tint = tint, size = 24.dp) },
             )
         }
         // Input opens tutti's input chooser (Erwann, 2026-10-26), whose every row is a TV input: with
@@ -200,10 +216,20 @@ fun LiveRowButton(
         else -> {
             val key = button.key() ?: return
             val secondary = button.secondary()
+            var tapPulse by remember(button) { mutableIntStateOf(0) }
+            val nudgeKind = when (button) {
+                RowButton.BACK -> TapNudgeKind.LEFT
+                RowButton.HOME -> TapNudgeKind.UP
+                RowButton.PLAY -> TapNudgeKind.POP
+                else -> null
+            }
             TonalRoundButton(
                 icon = rowButtonIcon(button),
                 contentDescription = listOfNotNull(rowButtonLabel(button), keyMeaning(key), keyDownReason.takeIf { keyDown(key) }).joinToString(", "),
-                onClick = { onKey(key) },
+                onClick = {
+                    if (nudgeKind != null) tapPulse++
+                    onKey(key)
+                },
                 unreachable = tv.down || keyDown(key),
                 onLongClick = secondary?.let { { onSecondary(it) } },
                 // Names the second action: read aloud by TalkBack, and tagged over the key when it lands.
@@ -216,9 +242,70 @@ fun LiveRowButton(
                 stateDescription = tvReason,
                 modifier = modifier,
                 pinLabel = pinLabel,
+                iconContent = nudgeKind?.let { kind ->
+                    { tint ->
+                        TapNudgeIcon(
+                            icon = rowButtonIcon(button),
+                            tint = tint,
+                            pulse = tapPulse,
+                            kind = kind,
+                        )
+                    }
+                },
             )
         }
     }
+}
+
+private enum class TapNudgeKind { LEFT, UP, POP }
+
+/**
+ * Subtle tactile icon micro-motion on tap: Back nudges briefly left, Home lifts gently upward,
+ * Play/Pause gives a crisp pulse. Respects [LocalReducedMotion].
+ */
+@Composable
+private fun TapNudgeIcon(
+    @DrawableRes icon: Int,
+    tint: Color,
+    pulse: Int,
+    kind: TapNudgeKind,
+) {
+    val reduced = LocalReducedMotion.current
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(pulse, reduced) {
+        if (pulse == 0 || reduced) {
+            anim.snapTo(0f)
+            return@LaunchedEffect
+        }
+        anim.snapTo(0f)
+        anim.animateTo(1f, tween(95))
+        anim.animateTo(
+            0f,
+            spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium,
+            ),
+        )
+    }
+    val v = anim.value
+    Icon(
+        painter = painterResource(icon),
+        contentDescription = null,
+        tint = tint,
+        modifier = Modifier
+            .size(24.dp)
+            .graphicsLayer {
+                when (kind) {
+                    TapNudgeKind.LEFT -> translationX = -3.dp.toPx() * v
+                    TapNudgeKind.UP -> translationY = -2.5.dp.toPx() * v
+                    TapNudgeKind.POP -> {
+                        val s = 1f + 0.14f * v
+                        scaleX = s
+                        scaleY = s
+                    }
+                }
+            },
+    )
 }
 
 /** Six round buttons (with the mic) must fit a 360dp phone: 6 × 52 + gaps inside 328dp. */
