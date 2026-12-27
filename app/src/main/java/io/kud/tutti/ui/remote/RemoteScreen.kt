@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
@@ -149,6 +150,24 @@ fun RemoteScreen(
     var picker by remember { mutableStateOf<PickerTarget?>(null) }
     var sheet2 by remember { mutableStateOf<RemoteSheet?>(null) }
     var powerSheet by remember { mutableStateOf(false) }
+    var powerGreeting by remember { mutableStateOf<PowerGreeting?>(null) }
+    var lastGreetingLine by remember { mutableStateOf<String?>(null) }
+    var greetingSeq by remember { mutableStateOf(0L) }
+    val helloLines = stringArrayResource(R.array.power_hello_lines).toList()
+    val byeLines = stringArrayResource(R.array.power_bye_lines).toList()
+    val barHelloLine = stringResource(R.string.power_bar_hello)
+    val barByeLine = stringResource(R.string.power_bar_bye)
+    fun greetPower(powerTarget: PowerTarget, on: Boolean) {
+        val line = pickPowerGreeting(
+            target = powerTarget,
+            lines = if (on) helloLines else byeLines,
+            barLine = if (on) barHelloLine else barByeLine,
+            lastLine = lastGreetingLine,
+        )
+        lastGreetingLine = line
+        greetingSeq += 1L
+        powerGreeting = PowerGreeting(id = greetingSeq, on = on, target = powerTarget, line = line)
+    }
     val context = androidx.compose.ui.platform.LocalContext.current
     // The gentle switch-off timer: its end, and a clock that ticks while one runs or the Power sheet is open.
     val gentleTimer by SleepTimers.state.collectAsState()
@@ -565,10 +584,12 @@ fun RemoteScreen(
                         input = InputRules.leave(input)
                     },
                     onTypingChange = { controller.typing = it },
+                    padOnRight = layout.hand.padOnRight,
                     modifier = Modifier.statusBarsPadding().navigationBarsPadding().imePadding(),
                 )
                 return@AnimatedContent
             }
+            Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -630,7 +651,13 @@ fun RemoteScreen(
                         TonalRoundButton(
                             icon = R.drawable.ic_power,
                             contentDescription = stringResource(if (state.waking) R.string.power_waking else R.string.action_power),
-                            onClick = { controller.power() },
+                            onClick = {
+                                if (state.devices.tv != null || state.devices.bar != null) {
+                                    val shortTarget = if (state.devices.tv != null) PowerTarget.TV else PowerTarget.BAR
+                                    greetPower(shortTarget, on = shortPowered != true)
+                                }
+                                controller.power()
+                            },
                             // TV only, soundbar only or both (Erwann, 2026-10-24), and the gentle switch-off timer:
                             // offered whenever any device is set up, bar-only included.
                             onLongClick = { powerSheet = true }.takeIf { state.devices.tv != null || state.devices.bar != null },
@@ -641,6 +668,8 @@ fun RemoteScreen(
                                     else -> R.string.gentle_off_menu
                                 },
                             ),
+                            // Long press opens PowerSheet directly, so a floating tooltip above Power would be redundant.
+                            showLongClickTag = false,
                             feedback = FeedbackEvent.SELECT,
                             active = shortPowered == true,
                             size = 52.dp,
@@ -943,6 +972,17 @@ fun RemoteScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            PowerGreetingOverlay(
+                greeting = powerGreeting,
+                onFinished = { finishedId ->
+                    if (powerGreeting?.id == finishedId) powerGreeting = null
+                },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp),
+            )
+            }
         }
     }
 
@@ -1048,6 +1088,7 @@ fun RemoteScreen(
             ),
             onChoose = { choice ->
                 haptics.select()
+                greetPower(choice.target, choice.on)
                 controller.power(choice.target, choice.on)
                 powerSheet = false
             },

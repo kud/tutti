@@ -82,6 +82,8 @@ fun TonalRoundButton(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** Show the floating tag above the key when a long press lands; false when the long press opens a sheet. */
+    showLongClickTag: Boolean = true,
     active: Boolean = false,
     enabled: Boolean = true,
     unreachable: Boolean = false,
@@ -106,7 +108,7 @@ fun TonalRoundButton(
     // When the long press lands, a tag above the key names what it ran, for TAG_MS. A release
     // never cuts it short: only a fresh landing restarts it.
     var tag by remember { mutableStateOf(false) }
-    val tagLabel = onLongClickLabel.takeIf { longPress }
+    val tagLabel = onLongClickLabel.takeIf { longPress && showLongClickTag }
     LaunchedEffect(ring, tagLabel) {
         if (tagLabel == null) return@LaunchedEffect
         snapshotFlow { ring.value >= 1f }.filter { it }.collectLatest {

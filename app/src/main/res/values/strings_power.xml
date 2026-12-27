@@ -37,4 +37,21 @@
     <string name="gentle_off_picker_preview">In %1$s · volume fades at %2$s</string>
     <string name="gentle_off_picker_preview_tomorrow">Tomorrow · in %1$s · volume fades at %2$s</string>
     <string name="gentle_off_too_soon">Choose a time at least 2 minutes away: the volume needs them to lower.</string>
+    <!-- Playful power on/off greeting pill -->
+    <string-array name="power_hello_lines">
+        <item>Showtime.</item>
+        <item>Hello, screen.</item>
+        <item>Lights, sofa, action.</item>
+        <item>Back on air.</item>
+        <item>Living room awake.</item>
+    </string-array>
+    <string-array name="power_bye_lines">
+        <item>Goodnight, screen.</item>
+        <item>See you next episode.</item>
+        <item>And… cut.</item>
+        <item>Going dark. Bye.</item>
+        <item>Sweet standby.</item>
+    </string-array>
+    <string name="power_bar_hello">Sound on.</string>
+    <string name="power_bar_bye">Silence now.</string>
 </resources>

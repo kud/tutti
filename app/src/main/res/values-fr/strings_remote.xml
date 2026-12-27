@@ -95,6 +95,8 @@
     <string name="power_sheet_tv">La TV seule</string>
     <string name="power_sheet_bar">La barre seule</string>
     <string name="power_sheet_both">Les deux</string>
+    <string name="power_tile_tv">TV</string>
+    <string name="power_tile_bar">Barre</string>
     <string name="power_sheet_turn_on">Allumer</string>
     <string name="power_sheet_turn_off">Éteindre</string>
     <string name="power_sheet_turn_on_both">Allumer les deux</string>
