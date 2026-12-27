@@ -57,4 +57,13 @@
     <string name="dest_paste">Paste</string>
     <string name="dest_try">Try</string>
     <string name="dest_done">Done</string>
+    <!-- Play Store TV and phone discovery shortcut in Apps sheet. -->
+    <string name="apps_open_tv_short">TV apps</string>
+    <string name="apps_play_store">Play Store</string>
+    <string name="apps_store_title">Get apps for your TV</string>
+    <string name="apps_store_hint">Search for an app, or leave blank to open the Play Store.</string>
+    <string name="apps_store_query_label">App name</string>
+    <string name="apps_store_open_tv">Open on TV</string>
+    <string name="apps_store_open_phone">Open on phone</string>
+    <string name="apps_store_phone_note">Google Play on your phone lets you install directly onto your Google TV.</string>
 </resources>

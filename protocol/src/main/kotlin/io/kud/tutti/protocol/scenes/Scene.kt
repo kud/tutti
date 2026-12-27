@@ -94,6 +94,79 @@ data class AppProfile(val appPackage: String, val sceneId: String)
 object AppProfiles {
     fun sceneFor(currentApp: String?, profiles: List<AppProfile>): String? =
         currentApp?.let { app -> profiles.firstOrNull { it.appPackage == app }?.sceneId }
+
+    /**
+     * Strips input switches and app launches from a scene triggered automatically because its
+     * app just came to the foreground: the user is already in that app, so only picture and
+     * soundbar settings should follow.
+     */
+    fun forAutoApply(scene: Scene): Scene = scene.copy(
+        settings = scene.settings - SceneKey.TV_INPUT - SceneKey.TV_APP,
+        launchApp = null,
+    )
+
+    /** Curated streaming, music and everyday packages matched against starter scene IDs. */
+    val CINEMA_APPS: Set<String> = setOf(
+        "com.netflix.ninja",
+        "com.nuvio.tv",
+        "com.nuvio.app",
+        "com.disney.disneyplus",
+        "com.amazon.amazonvideo.livingroom",
+        "com.apple.atve.androidtv.appletv",
+        "com.apple.atve.sony.appletv",
+        "com.sonypicturescore",
+        "com.plexapp.android",
+        "org.jellyfin.androidtv",
+        "com.mubi.androidtv",
+        "com.canal.android.canal",
+        "com.wbd.stream",
+    )
+
+    val MUSIC_APPS: Set<String> = setOf(
+        "com.spotify.tv.android",
+        "com.google.android.youtube.tvmusic",
+        "com.qobuz.music",
+        "com.aspiro.tidal",
+        "deezer.android.tv",
+        "com.sony.dtv.soundslauncher",
+    )
+
+    val SERIES_APPS: Set<String> = setOf(
+        "com.google.android.youtube.tv",
+        "com.nvidia.bbciplayer",
+        "com.sony.dtv.iplayerlauncher",
+        "com.channel4.ondemand",
+        "com.sony.dtv.all4launcher",
+        "air.ITVMobilePlayer",
+        "com.sony.dtv.itvlauncher",
+        "com.channel5.my5",
+        "com.sony.dtv.my5launcher",
+        "tv.twitch.android.app",
+    )
+
+    /**
+     * Suggests non-destructive per-app scene profiles for [installedPackages] that do not yet have
+     * a rule in [existing], matching only scenes that actually exist in [scenes].
+     */
+    fun suggested(installedPackages: Set<String>, scenes: List<Scene>, existing: List<AppProfile>): List<AppProfile> {
+        val sceneIds = scenes.map { it.id }.toSet()
+        val already = existing.map { it.appPackage }.toSet()
+        val cinema = "starter-cinema".takeIf { it in sceneIds }
+        val music = "starter-musique".takeIf { it in sceneIds }
+        val series = "starter-serie".takeIf { it in sceneIds }
+        return buildList {
+            for (pkg in installedPackages.sorted()) {
+                if (pkg in already) continue
+                val target = when {
+                    pkg in CINEMA_APPS -> cinema
+                    pkg in MUSIC_APPS -> music
+                    pkg in SERIES_APPS -> series
+                    else -> null
+                } ?: continue
+                add(AppProfile(appPackage = pkg, sceneId = target))
+            }
+        }
+    }
 }
 
 /** The JSON used to persist scenes. Tolerant of fields added later. */

@@ -1370,6 +1370,11 @@ fun RemoteScreen(
                 controller.openAllApps()
                 sheet2 = null
             },
+            onPlayStoreTv = { query ->
+                haptics.click()
+                controller.openAppLink(io.kud.tutti.protocol.apps.PlayStoreLinks.tvLink(query))
+                sheet2 = null
+            },
             onPin = { app, index -> pinToSlot(index, DockAction.LaunchApp(app.packageName, app.name), app.name) },
             onHide = { app -> hideApp(app.packageName, app.name) },
             onSetDestination = { app, link -> controller.setAppDestination(app.packageName, link) },

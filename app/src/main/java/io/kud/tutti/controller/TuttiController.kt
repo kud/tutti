@@ -728,7 +728,7 @@ class TuttiController @Inject constructor(
             atv.state.map { it.currentApp }.distinctUntilChanged().filterNotNull().collect { app ->
                 val profiles = store.profiles.first()
                 val sceneId = AppProfiles.sceneFor(app, profiles) ?: return@collect
-                if (sceneId != activeSceneId.value) applyScene(sceneId)
+                if (sceneId != activeSceneId.value) applyScene(sceneId, fromAppProfile = true)
             }
         }
         scope.launch {
@@ -2883,8 +2883,9 @@ class TuttiController @Inject constructor(
 
     // region scenes
 
-    fun applyScene(sceneId: String) {
-        val scene = state.value.scenes.firstOrNull { it.scene.id == sceneId }?.scene ?: return
+    fun applyScene(sceneId: String, fromAppProfile: Boolean = false) {
+        val raw = state.value.scenes.firstOrNull { it.scene.id == sceneId }?.scene ?: return
+        val scene = if (fromAppProfile) AppProfiles.forAutoApply(raw) else raw
         val before = snapshot()
         // One level of undo, taken before anything moves; a newer scene replaces it.
         sceneUndo.value = SceneUndo.capture(scene, before, activeSceneId.value, SystemClock.elapsedRealtime())
@@ -2978,6 +2979,19 @@ class TuttiController @Inject constructor(
             store.updateProfiles { profiles ->
                 val others = profiles.filterNot { it.appPackage == appPackage }
                 if (sceneId == null) others else others + AppProfile(appPackage, sceneId)
+            }
+        }
+    }
+
+    /** Adds curated scene profiles for installed apps that don't yet have a custom rule. */
+    fun applySuggestedProfiles() {
+        val current = state.value
+        val installed = current.apps.map { it.packageName }.toSet()
+        val scenes = current.scenes.map { it.scene }
+        scope.launch {
+            store.updateProfiles { existing ->
+                val additions = AppProfiles.suggested(installed, scenes, existing)
+                if (additions.isEmpty()) existing else existing + additions
             }
         }
     }
@@ -3544,8 +3558,20 @@ class TuttiController @Inject constructor(
             val caps = client.capabilities
             val outputSettable = caps.supports(BraviaService.AUDIO, "setSoundSettings")
             val savingSettable = caps.supports(BraviaService.SYSTEM, "setPowerSavingMode")
+            val ledSettable = caps.supports(BraviaService.SYSTEM, "setLEDIndicatorStatus")
+            val rebootSupported = caps.supports(BraviaService.SYSTEM, "requestReboot")
+            val terminateAppsSupported = caps.supports(BraviaService.APP_CONTROL, "terminateApps")
             fun land(answers: TvSettingsAnswers, settings: TvSettingsState) =
-                TvSettingsSweep.merge(settings, answers, recheck, outputSettable, savingSettable)
+                TvSettingsSweep.merge(
+                    settings,
+                    answers,
+                    recheck,
+                    outputSettable,
+                    savingSettable,
+                    ledSettable = ledSettable,
+                    rebootSupported = rebootSupported,
+                    terminateAppsSupported = terminateAppsSupported,
+                )
             // Each part lands as soon as the TV answers it, so the screen fills top down instead of
             // all at once after the slowest call (2026-10-26).
             var answers = TvSettingsAnswers(
@@ -3561,6 +3587,7 @@ class TuttiController @Inject constructor(
             answers = answers.copy(
                 powerSaving = TvAnswer.ask(caps.supports(BraviaService.SYSTEM, "getPowerSavingMode")) { client.powerSavingMode() },
                 wol = TvAnswer.ask(caps.supports(BraviaService.SYSTEM, "getWolMode")) { client.wolMode() },
+                ledIndicator = TvAnswer.ask(caps.supports(BraviaService.SYSTEM, "getLEDIndicatorStatus")) { client.ledIndicatorStatus() },
                 ircc = TvAnswer.ask(caps.supports(BraviaService.SYSTEM, "getRemoteControllerInfo")) { client.remoteControllerInfo() },
                 system = TvAnswer.ask(caps.supports(BraviaService.SYSTEM, "getSystemInformation")) { client.systemInformation() },
             )
@@ -3674,6 +3701,29 @@ class TuttiController @Inject constructor(
             if (result !is BraviaResult.Ok) {
                 actionFailed("tv setting: power saving = $mode", outcomeOf(result))
                 loadTvSettings()
+            }
+        }
+    }
+
+    fun setLedIndicator(mode: String) {
+        val client = bravia ?: return
+        tv.update { it.copy(settings = it.settings.copy(ledIndicator = mode)) }
+        scope.launch {
+            val result = client.setLedIndicatorStatus(mode)
+            if (result !is BraviaResult.Ok) {
+                actionFailed("tv setting: led indicator = $mode", outcomeOf(result))
+                loadTvSettings()
+            }
+        }
+    }
+
+    /** Reboots the TV over IP control (`system.requestReboot`). Call only after explicit confirmation. */
+    fun rebootTv() {
+        val client = bravia ?: return
+        scope.launch {
+            val result = client.requestReboot()
+            if (result !is BraviaResult.Ok) {
+                actionFailed("tv: requestReboot", outcomeOf(result))
             }
         }
     }

@@ -155,6 +155,21 @@ data class SupportedFunction(val option: String, val value: String?) {
 /** One of the TV's network interfaces. Never log [mac]. */
 data class NetworkInterfaceInfo(val name: String?, val mac: String?, val ipv4: String?)
 
+/**
+ * `system.getLEDIndicatorStatus` / `setLEDIndicatorStatus` (v1.1): illumination LED beneath the TV.
+ * Documented Sony modes: "Auto brightness adjust", "Simple response", "Dark", "Off", "Demo".
+ */
+data class LedIndicatorStatus(val mode: String, val status: String? = null) {
+    companion object {
+        const val MODE_AUTO = "Auto brightness adjust"
+        const val MODE_SIMPLE = "Simple response"
+        const val MODE_DARK = "Dark"
+        const val MODE_OFF = "Off"
+
+        val EVERYDAY_MODES: List<String> = listOf(MODE_AUTO, MODE_SIMPLE, MODE_DARK, MODE_OFF)
+    }
+}
+
 data class MethodInfo(val name: String, val version: String)
 
 /**
