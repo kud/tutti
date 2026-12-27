@@ -22,7 +22,8 @@ internal fun RemoteState.fieldGone(): RemoteState = copy(
     imeProbing = false, echoImeCounter = null, echoFieldCounter = null, imeDeaf = false, imeTrial = null, imeSentAt = null,
     imeLastTypedAt = null, imeSentHistory = emptyList(),
     imeClearing = false, imeClearTryRange = false, imeClearAttempts = 0, imeClearExpectedLen = 0, imeClearDrainMs = 0L,
-    tvText = "", tvSaid = "", caretOff = false, keyed = "", keyedAsked = "",
+    imeSyncDrainMs = 0L, imeRepairAttempts = 0,
+    tvText = "", tvSaid = "", tvCaretEnd = 0, caretOff = false, keyed = "", keyedAsked = "",
 )
 
 /**
@@ -127,6 +128,10 @@ data class RemoteState(
     val imeClearExpectedLen: Int = 0,
     /** Estimated drain duration (ms) of the paced `DEL` burst before checking [tvSaid] for leftovers. */
     val imeClearDrainMs: Long = 0L,
+    /** Estimated drain duration (ms) of the last typing `DEL` + edit burst before checking sync. */
+    val imeSyncDrainMs: Long = 0L,
+    /** Automatic reconciliation passes attempted after the TV settled with text differing from [ime]. */
+    val imeRepairAttempts: Int = 0,
     /** Edits out while [imeStyle] is learnt from the TV's answer; typing never waits for it. */
     val imeTrial: ImeTrial? = null,
     /** When the oldest edit the TV hasn't answered went out (ms, caller's clock). */
@@ -152,6 +157,8 @@ data class RemoteState(
     val tvText: String = "",
     /** The last text the TV itself reported for the field. */
     val tvSaid: String = "",
+    /** The last caret end offset the TV reported for the field. */
+    val tvCaretEnd: Int = 0,
     /** The TV's caret was not at the end of its text: an insert first sends MOVE_END. */
     val caretOff: Boolean = false,
     /** Key path: what the key presses put in the focused box, and the phone text they came from. */
@@ -251,6 +258,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 imeSession = true,
                 tvText = status.value_,
                 tvSaid = status.value_,
+                tvCaretEnd = status.end,
                 caretOff = status.end in 0 until status.value_.length,
             )
             return adopt(state, opened, now)
@@ -268,6 +276,9 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             val sameFieldPrefix = ime != null && field.value_.isNotEmpty() &&
                 (state.tvText.startsWith(field.value_) || ime.text.startsWith(field.value_))
             val sameFieldHistory = ime != null && isSentHistory(state, field.value_)
+            val labelChanged = ime != null && field.label.isNotEmpty() && ime.label.isNotEmpty() && field.label != ime.label
+            val sameClearedField = ime != null && !labelChanged && field.value_.isEmpty() &&
+                (state.tvText.isEmpty() || state.tvSaid.isEmpty() || state.imeClearing || ime.text.isEmpty())
             val normalizedEcho = ime != null && state.imeEchoes.isNotEmpty() &&
                 state.imeEchoes.any { it.trimEnd() == field.value_.trimEnd() }
             // sofa-remote reports the TV re-sending a show request with the new text after each
@@ -284,11 +295,11 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 return heard(updated, field.value_, field.start, field.end, now, holding)
             }
             // A show request carrying the same field counter (following a key inject, or re-sent
-            // for the same focused field), re-announcing text we already sent/heard, or echoing an
-            // earlier prefix or history entry (even with a bumped counter while live search
-            // refreshes) is the same field: update metadata in place without calling fieldGone(),
-            // bumping imeShows, or snapping the phone's text field back mid-word.
-            if (sameFieldCounter || sameText || sameFieldPrefix || sameFieldHistory) {
+            // for the same focused field), re-announcing text we already sent/heard, echoing an
+            // earlier prefix or history entry, or confirming an empty field right after a Clear
+            // (even with a bumped counter) is the same field: update metadata in place without
+            // calling fieldGone(), bumping imeShows, or wiping the phone's Undo state.
+            if (sameFieldCounter || sameText || sameFieldPrefix || sameFieldHistory || sameClearedField) {
                 val updated = state.copy(
                     ime = ime!!.copy(label = field.label.ifEmpty { ime.label }),
                     imeProbe = ImeProbe(field.int5, field.label),
@@ -296,9 +307,10 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                     fieldCounter = field.counter_field,
                     fieldCounterOwn = true,
                     ownFieldCounter = field.counter_field,
+                    tvCaretEnd = field.end,
                     caretOff = field.end in 0 until field.value_.length,
                 )
-                if (field.value_ == state.tvSaid || field.value_ == state.tvText) return RemoteStep(updated)
+                if (field.value_ == state.tvSaid && field.value_ == state.tvText && !state.imeClearing) return RemoteStep(updated)
                 return heard(updated, field.value_, field.start, field.end, now, holding)
             }
             return adopt(
@@ -315,6 +327,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                     imeSession = true,
                     tvText = field.value_,
                     tvSaid = field.value_,
+                    tvCaretEnd = field.end,
                     caretOff = field.end in 0 until field.value_.length,
                 ),
                 now,
@@ -405,7 +418,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         val sentAt = state.imeSentAt
         val firstEcho = if (now != null && sentAt != null && !state.imeAnswered) now - sentAt else state.imeFirstEchoMs
         val answered = state.copy(
-            imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text,
+            imeSession = true, imeAnswered = true, imeSentAt = null, imeDeaf = false, tvSaid = text, tvCaretEnd = end,
             imeResentWith = null, imeFirstEchoMs = firstEcho, imeProbing = false,
         )
         // Closed-loop Clear handling: keep the phone field empty, track what the TV actually still
@@ -419,8 +432,11 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                     imeClearAttempts = 0,
                     imeClearExpectedLen = 0,
                     imeClearDrainMs = 0L,
+                    imeSyncDrainMs = 0L,
+                    imeRepairAttempts = 0,
                     imeEchoes = emptyList(),
                     tvText = "",
+                    tvCaretEnd = 0,
                     caretOff = false,
                 )
                 return RemoteStep(cleared)
@@ -546,10 +562,21 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             s = deaf.state
             lead = deaf.messages
         }
-        // Any non-empty typing cancels an in-flight clear verification loop.
+        // Any non-empty typing cancels an in-flight clear verification loop, restoring tvText to
+        // what the TV still actually holds so un-cleared leftovers are deleted before inserting.
         if (text.isNotEmpty() && s.imeClearing) {
-            s = s.copy(imeClearing = false, imeClearTryRange = false, imeClearAttempts = 0, imeClearExpectedLen = 0, imeClearDrainMs = 0L)
+            s = s.copy(
+                tvText = if (s.tvSaid.isNotEmpty()) s.tvSaid else s.tvText,
+                caretOff = s.caretOff || s.tvSaid.isNotEmpty(),
+                imeClearing = false,
+                imeClearTryRange = false,
+                imeClearAttempts = 0,
+                imeClearExpectedLen = 0,
+                imeClearDrainMs = 0L,
+            )
         }
+        // Fresh user input starts a new sync-repair budget.
+        s = s.copy(imeRepairAttempts = 0)
         // No field named yet, but the TV's keyboard gave its input-session counter: an edit first
         // (androidtvremote2 types this way), keys only if it goes unanswered. Key presses first
         // did nothing on a focused field with the TV's keyboard up (Erwann, 2026-12-18).
@@ -570,11 +597,14 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
      * Nothing typed, but time passed: an edit the TV hasn't answered in [ACK_MS] went nowhere, so
      * what the phone shows goes as key presses now, not on the next keystroke. Also drives the
      * closed-loop Clear verification (falling back from a silent range-clear probe after
-     * [CLEAR_RANGE_TIMEOUT_MS] and cleaning up any leftover [RemoteState.tvSaid] after a DEL burst).
+     * [CLEAR_RANGE_TIMEOUT_MS] and cleaning up any leftover [RemoteState.tvSaid] after a DEL burst)
+     * and post-typing sync reconciliation when the TV settled with text differing from the phone.
      */
     fun settle(state: RemoteState, now: Long): TypeStep {
         val clearStep = reconcileClear(state, now)
         if (clearStep != null) return clearStep
+        val syncStep = reconcileSync(state, now)
+        if (syncStep != null) return syncStep
         if (stalled(state, now)) return resend(state, now)
         if (!unanswered(state, now)) return TypeStep(state, emptyList())
         // What the phone shows: the newest edit sent.
@@ -617,21 +647,58 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 emptyList(),
             )
         }
-        // The TV still reports leftover characters after the previous DEL burst: finish wiping them.
+        // The TV still reports leftover characters after the previous DEL burst: wipe both sides
+        // of the caret (DEL + FORWARD_DEL) in case the app ignored MOVE_END.
         return buildClearKeyBurst(
             state.copy(imeClearAttempts = state.imeClearAttempts + 1),
             state.tvSaid.length,
             now,
+            includeForwardDel = true,
         )
     }
 
-    private fun buildClearKeyBurst(state: RemoteState, knownLen: Int, now: Long): TypeStep {
-        val count = knownLen + CLEAR_EXTRA_DELS
-        val messages = buildList(count + 1) {
-            add(RemoteMessages.key(V2Key.MOVE_END)!!)
-            repeat(count) { add(RemoteMessages.key(V2Key.DEL)!!) }
+    /**
+     * Closed-loop reconciliation for regular typing on inserting TVs: once the TV has answered
+     * and the pacing/settle window has elapsed, if [RemoteState.tvSaid] still differs from the
+     * phone's [RemoteState.ime] text (e.g. a dropped DEL or a raced edit), repair from [tvSaid].
+     */
+    private fun reconcileSync(state: RemoteState, now: Long): TypeStep? {
+        if (!needsSyncRepair(state)) return null
+        val lastAt = state.imeLastTypedAt ?: return null
+        if (now - lastAt < state.imeSyncDrainMs + SYNC_VERIFY_MS) return null
+        val desired = state.ime?.text ?: return null
+        val repaired = send(
+            state.copy(
+                tvText = state.tvSaid,
+                caretOff = true,
+                imeEchoes = emptyList(),
+                imeRepairAttempts = state.imeRepairAttempts + 1,
+            ),
+            desired,
+            now,
+        )
+        if (repaired.messages.isEmpty()) return null
+        return TypeStep(repaired.state.copy(imeSentAt = now, imeLastTypedAt = now), repaired.messages)
+    }
+
+    private fun buildClearKeyBurst(
+        state: RemoteState,
+        knownLen: Int,
+        now: Long,
+        includeForwardDel: Boolean = false,
+    ): TypeStep {
+        val delCount = knownLen + CLEAR_EXTRA_DELS
+        val rightCount = when {
+            includeForwardDel -> knownLen + CLEAR_EXTRA_DELS
+            state.tvCaretEnd in 0 until knownLen -> (knownLen - state.tvCaretEnd) + CLEAR_EXTRA_DELS
+            else -> 0
         }
-        val drainMs = count.toLong() * DEL_PACE_MS
+        val messages = buildList(1 + delCount + rightCount) {
+            add(RemoteMessages.key(V2Key.MOVE_END)!!)
+            repeat(delCount) { add(RemoteMessages.key(V2Key.DEL)!!) }
+            repeat(rightCount) { add(RemoteMessages.key(V2Key.FORWARD_DEL)!!) }
+        }
+        val drainMs = (delCount + rightCount).toLong() * DEL_PACE_MS
         return TypeStep(
             state.copy(
                 tvText = "",
@@ -713,46 +780,53 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
 
     /** Edits that take the TV's field from [RemoteState.tvText] to [text], in the TV's style. */
     private fun send(state: RemoteState, text: String, now: Long = 0L): TypeStep {
-        val before = state.tvText
+        val settled = state.imeStyle == ImeStyle.INSERT && state.imeAnswered &&
+            state.imeEchoes.isEmpty() && state.imeTrial == null && !state.imeClearing && state.imeSentAt == null
+        val before = if (settled) state.tvSaid else state.tvText
         val fullClear = text.isEmpty() && (before.isNotEmpty() || state.tvSaid.isNotEmpty())
         if (before == text && !fullClear) return TypeStep(state, emptyList())
-        if (state.imeStyle == ImeStyle.INSERT) {
-            if (fullClear) {
-                val knownLen = maxOf(before.length, state.tvSaid.length)
-                if (state.imeRangeClear != RangeClearSupport.UNSUPPORTED && knownLen > 0) {
-                    val msg = RemoteMessages.replaceRange(0, knownLen, "", state.imeCounter, state.fieldCounter)
-                    val history = (state.imeSentHistory + before).filter { it.isNotEmpty() }.takeLast(ECHOES)
-                    return TypeStep(
-                        state.copy(
-                            tvText = "",
-                            caretOff = false,
-                            imeClearing = true,
-                            imeClearTryRange = true,
-                            imeClearAttempts = 0,
-                            imeClearExpectedLen = knownLen,
-                            imeClearDrainMs = 0L,
-                            imeSentAt = now,
-                            imeEchoes = (state.imeEchoes + "").takeLast(ECHOES),
-                            imeSentHistory = history,
-                        ),
-                        listOf(msg),
-                    )
-                }
-                return buildClearKeyBurst(
+        if (fullClear) {
+            val exactLen = state.tvSaid.length.takeIf { it > 0 } ?: before.length
+            val history = (state.imeSentHistory + before).filter { it.isNotEmpty() }.takeLast(ECHOES)
+            val useRangeProbe = state.imeStyle == ImeStyle.REPLACE || state.imeRangeClear != RangeClearSupport.UNSUPPORTED
+            if (useRangeProbe && exactLen > 0) {
+                val msg = RemoteMessages.replaceRange(0, exactLen, "", state.imeCounter, state.fieldCounter)
+                return TypeStep(
                     state.copy(
-                        imeClearAttempts = 1,
-                        imeSentHistory = (state.imeSentHistory + before).filter { it.isNotEmpty() }.takeLast(ECHOES),
+                        tvText = "",
+                        caretOff = false,
+                        imeClearing = true,
+                        imeClearTryRange = true,
+                        imeClearAttempts = 0,
+                        imeClearExpectedLen = exactLen,
+                        imeClearDrainMs = 0L,
+                        imeSyncDrainMs = 0L,
+                        imeSentAt = now,
+                        imeEchoes = (state.imeEchoes + "").takeLast(ECHOES),
+                        imeSentHistory = history,
                     ),
-                    knownLen,
-                    now,
+                    listOf(msg),
                 )
             }
+            return buildClearKeyBurst(
+                state.copy(
+                    imeClearAttempts = 1,
+                    imeSyncDrainMs = 0L,
+                    imeSentHistory = history,
+                ),
+                exactLen,
+                now,
+            )
+        }
+        if (state.imeStyle == ImeStyle.INSERT) {
             val keep = TextKeys.commonPrefix(before, text)
             val messages = mutableListOf<RemoteMessage>()
-            if (state.caretOff) messages += RemoteMessages.key(V2Key.MOVE_END)!!
+            val needsMoveEnd = state.caretOff || (settled && before != state.tvText)
+            if (needsMoveEnd) messages += RemoteMessages.key(V2Key.MOVE_END)!!
             // Each delete may come back as its own report: expect every step on the way.
             val steps = mutableListOf<String>()
-            for (i in 1..(before.length - keep)) {
+            val delCount = before.length - keep
+            for (i in 1..delCount) {
                 messages += RemoteMessages.key(V2Key.DEL)!!
                 steps += before.dropLast(i)
             }
@@ -762,9 +836,17 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 messages += RemoteMessages.text(tail, state.imeCounter, state.fieldCounter, caret = text.length)
                 steps += text
             }
+            val drainMs = delCount.toLong() * DEL_PACE_MS +
+                if ((delCount > 0 || needsMoveEnd) && tail.isNotEmpty()) KEY_TO_EDIT_SETTLE_MS else 0L
             val history = (state.imeSentHistory + listOf(before) + steps).filter { it.isNotEmpty() }.takeLast(ECHOES)
             return TypeStep(
-                state.copy(tvText = text, caretOff = false, imeEchoes = (state.imeEchoes + steps).takeLast(ECHOES), imeSentHistory = history),
+                state.copy(
+                    tvText = text,
+                    caretOff = false,
+                    imeSyncDrainMs = drainMs,
+                    imeEchoes = (state.imeEchoes + steps).takeLast(ECHOES),
+                    imeSentHistory = history,
+                ),
                 messages,
             )
         }
@@ -779,7 +861,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         }
         val history = (state.imeSentHistory + listOf(before, text)).filter { it.isNotEmpty() }.takeLast(ECHOES)
         return TypeStep(
-            state.copy(tvText = text, imeTrial = trial, imeEchoes = (state.imeEchoes + text).takeLast(ECHOES), imeSentHistory = history),
+            state.copy(tvText = text, imeSyncDrainMs = 0L, imeTrial = trial, imeEchoes = (state.imeEchoes + text).takeLast(ECHOES), imeSentHistory = history),
             listOf(message),
         )
     }
@@ -832,19 +914,32 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
         const val ECHO_GRACE_MS = 4_000L
 
         /** Wait before assuming a one-shot range-clear probe was ignored and falling back to DEL keys. */
-        const val CLEAR_RANGE_TIMEOUT_MS = 250L
+        const val CLEAR_RANGE_TIMEOUT_MS = 450L
 
         /** Wait after a paced DEL burst finishes draining before checking [RemoteState.tvSaid] for leftovers. */
-        const val CLEAR_VERIFY_MS = 350L
+        const val CLEAR_VERIFY_MS = 450L
 
-        /** Pacing (ms) between consecutive `DEL` / post-`MOVE_END` keys so Android TV never drops deletes. */
-        const val DEL_PACE_MS = 25L
+        /** Wait after the TV answers a typing burst before repairing any remaining [tvSaid] mismatch. */
+        const val SYNC_VERIFY_MS = 600L
+
+        /** Pacing (ms) between consecutive `DEL` / `FORWARD_DEL` / post-`MOVE_END` keys. */
+        const val DEL_PACE_MS = 40L
+
+        /**
+         * Settle barrier (ms) between key injects (`MOVE_END` / `DEL`) and a following
+         * `RemoteImeBatchEdit`, so Android TV's InputDispatcher finishes applying deletes before
+         * the IME InputConnection commits new text.
+         */
+        const val KEY_TO_EDIT_SETTLE_MS = 120L
 
         /** Harmless extra `DEL` keys appended to a full Clear so one dropped key never leaves a tail. */
         const val CLEAR_EXTRA_DELS = 2
 
         /** Maximum `MOVE_END` + `DEL` passes per Clear (guards against read-only or non-deletable fields). */
         const val MAX_CLEAR_ATTEMPTS = 3
+
+        /** Maximum automatic post-typing repair passes per user edit burst. */
+        const val MAX_REPAIR_ATTEMPTS = 2
 
         /** How long an edit into a field that has never answered may go unanswered. */
         fun ackMs(state: RemoteState): Long =
@@ -854,10 +949,22 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
                 else -> ACK_UNKNOWN_MS
             }
 
+        /** True when an inserting TV has answered and settled with text differing from the phone's. */
+        fun needsSyncRepair(state: RemoteState): Boolean {
+            if (state.imeStyle != ImeStyle.INSERT || !state.imeAnswered || state.imeDeaf) return false
+            if (state.imeClearing || state.imeTrial != null || state.imeSentAt != null) return false
+            if (state.imeRepairAttempts >= MAX_REPAIR_ATTEMPTS) return false
+            val desired = state.ime?.text ?: return false
+            if (state.imeLastTypedAt == null) return false
+            if (state.tvSaid == desired) return false
+            if (desired.endsWith(" ") && state.tvSaid == desired.trimEnd()) return false
+            return true
+        }
+
         /**
          * When [settle] next needs to run for [state] (ms from [RemoteState.imeSentAt]), or null
-         * when nothing is waiting. Covers clear verification, the earlier [RESEND_MS] counter
-         * switch, and [ACK_MS].
+         * when nothing is waiting on [RemoteState.imeSentAt]. Covers clear verification, the
+         * earlier [RESEND_MS] counter switch, and [ACK_MS].
          */
         fun settleDelayMs(state: RemoteState): Long? {
             if (state.imeSentAt == null || state.imeDeaf) return null
@@ -878,6 +985,22 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             }
             val deafenAt = if ((state.imeSession || state.imeProbing) && !state.imeAnswered) ackMs(state) else null
             return listOfNotNull(resendAt, deafenAt).minOrNull()
+        }
+
+        /**
+         * Absolute timestamp (caller's monotonic clock, ms) when [settle] next needs to run for
+         * [state], covering both [settleDelayMs] (clear/resend/deafen) and [needsSyncRepair].
+         */
+        fun settleAtMs(state: RemoteState): Long? {
+            if (state.imeDeaf) return null
+            val sentAt = state.imeSentAt
+            val sentDeadline = if (sentAt != null) settleDelayMs(state)?.let { sentAt + it } else null
+            val syncDeadline = if (needsSyncRepair(state)) {
+                state.imeLastTypedAt!! + state.imeSyncDrainMs + SYNC_VERIFY_MS
+            } else {
+                null
+            }
+            return listOfNotNull(sentDeadline, syncDeadline).minOrNull()
         }
     }
 }
