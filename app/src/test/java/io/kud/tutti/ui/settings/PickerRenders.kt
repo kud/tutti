@@ -77,6 +77,10 @@ class PickerRenders {
         BarSettingsScreen(state, controller, onBack = {})
     }
 
+    @Test fun layoutEditor() = shootContent("layout-editor") { controller, state ->
+        io.kud.tutti.ui.remote.LayoutEditorScreen(state, controller, onClose = {})
+    }
+
     private fun shoot(name: String, category: SettingsCategory, state: TuttiUiState) =
         shootContent(name, state) { controller, s ->
             SettingsPageScreen(category, s, controller, onBack = {}, onOpenDiagnostic = {}, onPair = {}, onAddBar = {}, onOpenTechnical = {})

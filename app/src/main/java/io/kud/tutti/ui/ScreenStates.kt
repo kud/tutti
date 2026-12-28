@@ -34,5 +34,5 @@ internal fun keepsState(screen: Screen): Boolean = when (screen) {
     Screen.Settings, is Screen.SettingsPage, Screen.TvSettings, is Screen.TvSettingsPage, Screen.BarSettings,
     Screen.Diagnostic, Screen.About, is Screen.Unlock, Screen.Technical, Screen.EventLog,
     -> true
-    Screen.Remote, Screen.Scenes, is Screen.SceneEditor, is Screen.Onboarding, Screen.WhatsNew -> false
+    Screen.Remote, Screen.LayoutEditor, Screen.Scenes, is Screen.SceneEditor, is Screen.Onboarding, Screen.WhatsNew -> false
 }

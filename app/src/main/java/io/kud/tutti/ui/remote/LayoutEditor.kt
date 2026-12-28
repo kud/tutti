@@ -97,10 +97,131 @@ import io.kud.tutti.ui.common.rememberReorderState
 import io.kud.tutti.ui.common.slotLabel
 
 /**
+ * Standalone screen for editing the remote layout and dock, pushed onto the navigation stack so
+ * Done, Cancel, and Back always return to whichever screen opened it (Remote or Settings).
+ * Captures an initial snapshot on entry so Cancel rolls back every layout and dock change.
+ */
+@Composable
+fun LayoutEditorScreen(
+    state: TuttiUiState,
+    controller: io.kud.tutti.controller.TuttiController,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberHaptics()
+    var editPin by remember { mutableStateOf<Int?>(null) }
+    var pickKind by remember { mutableStateOf<Pair<Int, PinKind>?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        controller.beginLayoutEdit()
+    }
+
+    fun finishDone() {
+        haptics.select()
+        controller.commitLayoutEdit()
+        onClose()
+    }
+
+    fun finishCancel() {
+        haptics.select()
+        controller.cancelLayoutEdit()
+        onClose()
+    }
+
+    androidx.activity.compose.BackHandler {
+        if (controller.hasLayoutEditChanges(state)) {
+            confirmDiscard = true
+        } else {
+            controller.commitLayoutEdit()
+            onClose()
+        }
+    }
+
+    LayoutEditor(
+        state = state,
+        onLayout = controller::updateLayout,
+        onReset = controller::resetLayout,
+        onSwapPin = controller::swapDockSlots,
+        onRemovePin = controller::removeDockPin,
+        onPutBackPin = controller::putBackDockPin,
+        onEditPin = { editPin = it },
+        onKind = { index, kind ->
+            if (kind == PinKind.STEPS) editPin = index else pickKind = index to kind
+        },
+        onRestoreSpare = controller::restoreSparePin,
+        onDropSpare = controller::dropSparePin,
+        onCancel = ::finishCancel,
+        onDone = ::finishDone,
+        modifier = modifier,
+    )
+
+    pickKind?.let { (index, kind) ->
+        ActionPickerSheet(
+            title = stringResource(R.string.layout_kind_pick_title, stringResource(kind.label), index + 1),
+            state = state,
+            allowRemove = false,
+            onPick = { action ->
+                if (action != null) {
+                    haptics.confirm()
+                    controller.placeDockPin(index, DockSlot(action))
+                }
+                pickKind = null
+            },
+            onLoadTv = controller::loadTvSettings,
+            onDismiss = { pickKind = null },
+            sheets = true,
+            only = kind,
+        )
+    }
+
+    editPin?.let { index ->
+        PinEditorSheet(
+            index = index,
+            slot = state.dock.slot(index),
+            state = state,
+            onSave = { slot ->
+                controller.saveSlot(index, slot)
+                editPin = null
+            },
+            onLoadTv = controller::loadTvSettings,
+            onDismiss = { editPin = null },
+            onTryLink = { link -> controller.probeLink(link) },
+            onTry = { action ->
+                haptics.click()
+                controller.run(action)
+            },
+            onEditLayout = null,
+        )
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text(stringResource(R.string.layout_discard_title)) },
+            text = { Text(stringResource(R.string.layout_discard_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDiscard = false
+                        finishCancel()
+                    },
+                ) { Text(stringResource(R.string.layout_discard_confirm), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) {
+                    Text(stringResource(R.string.layout_keep_editing))
+                }
+            },
+        )
+    }
+}
+
+/**
  * The remote in edit mode: the same screen from top to bottom, with what he may arrange in a
  * dashed frame, what never moves drawn as itself but dimmed and locked ([Fixed]), and the
- * options below a rule. Every change is saved as it is made, so
- * "Done" only leaves; "Reset" asks first. Pins open their own editor on tap.
+ * options below a rule. Explicit Cancel rolls back to the opening snapshot; Done keeps the edits;
+ * "Reset" asks first. Pins open their own editor on tap.
  */
 @Composable
 fun LayoutEditor(
@@ -114,6 +235,7 @@ fun LayoutEditor(
     onKind: (index: Int, kind: PinKind) -> Unit,
     onRestoreSpare: (index: Int) -> Unit,
     onDropSpare: (index: Int) -> Unit,
+    onCancel: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -128,17 +250,19 @@ fun LayoutEditor(
     // screen in it ([remoteStage]), on the background it really has (Erwann, 2026-10-30).
     Column(modifier.fillMaxSize().background(colors.surfaceContainer).statusBarsPadding().navigationBarsPadding()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 6.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                stringResource(R.string.layout_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = colors.onSurface,
-                modifier = Modifier.weight(1f),
-            )
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
+            Spacer(Modifier.weight(1f))
             Button(onClick = onDone) { Text(stringResource(R.string.layout_done)) }
         }
+        Text(
+            stringResource(R.string.layout_title),
+            style = MaterialTheme.typography.titleLarge,
+            color = colors.onSurface,
+            modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 8.dp).semantics { heading() },
+        )
 
         Column(
             Modifier

@@ -80,5 +80,6 @@ class ScreenStatesTest {
         assertTrue(keepsState(Screen.SettingsPage(SettingsCategory.AUTOMATIC)))
         assertTrue(keepsState(Screen.TvSettings))
         assertFalse(keepsState(Screen.Remote))
+        assertFalse(keepsState(Screen.LayoutEditor))
     }
 }
