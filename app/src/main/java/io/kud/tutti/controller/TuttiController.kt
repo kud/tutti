@@ -3817,6 +3817,14 @@ class TuttiController @Inject constructor(
         scope.launch { store.updatePrefs { it.copy(trueBlack = enabled) } }
     }
 
+    fun setLightPalette(palette: io.kud.tutti.platform.data.LightPalette) {
+        scope.launch { store.updatePrefs { it.copy(lightPalette = palette) } }
+    }
+
+    fun setDarkPalette(palette: io.kud.tutti.platform.data.DarkPalette) {
+        scope.launch { store.updatePrefs { it.copy(darkPalette = palette) } }
+    }
+
     /** Settings › Automatic: pause for calls. The phone permission is asked by the row before this turns on. */
     fun setPauseForCalls(enabled: Boolean) {
         scope.launch { store.updatePrefs { it.copy(pauseForCalls = enabled) } }

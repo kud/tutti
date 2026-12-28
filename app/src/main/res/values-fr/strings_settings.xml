@@ -33,6 +33,11 @@
     <string name="settings_theme_system">Système</string>
     <string name="settings_theme_light">Clair</string>
     <string name="settings_theme_dark">Sombre</string>
+    <string name="settings_light_palette">Couleurs en clair</string>
+    <string name="settings_dark_palette">Couleurs en sombre</string>
+    <string name="settings_palette_default">Par défaut</string>
+    <string name="settings_palette_sand">Sable</string>
+    <string name="settings_palette_mono">Monochrome</string>
     <string name="settings_true_black">Noir pur</string>
     <string name="settings_true_black_detail">Fond entièrement noir pour les écrans OLED</string>
     <string name="settings_evening_dim">Salle obscure</string>
