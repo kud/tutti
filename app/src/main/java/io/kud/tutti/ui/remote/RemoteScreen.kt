@@ -14,7 +14,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -121,9 +120,6 @@ private sealed interface PickerTarget {
 
     /** A pin's editor (long press on it). */
     data class Edit(val index: Int) : PickerTarget
-
-    /** One kind's picker, from the layout editor's list of kinds: what it picks goes in place [index]. */
-    data class Kind(val index: Int, val kind: PinKind) : PickerTarget
 }
 
 /**
@@ -142,8 +138,7 @@ fun RemoteScreen(
     onEditScene: (String) -> Unit,
     /** A Connections step that leaves the remote (pairing, a setup step, Settings › Devices). */
     onConnectionStep: (ConnAction) -> Unit = { onOpenSettings() },
-    editing: Boolean = false,
-    onEditingChange: (Boolean) -> Unit = {},
+    onEditLayout: () -> Unit = {},
     /** A newer build, its cue, and the one-tap install (docs/design.md, "Updates"). */
     update: io.kud.tutti.protocol.update.AppVersion? = null,
     updateNotice: Boolean = false,
@@ -151,7 +146,6 @@ fun RemoteScreen(
 ) {
     val haptics = rememberHaptics()
     val layout = state.prefs.layout
-    BackHandler(enabled = editing) { onEditingChange(false) }
     var picker by remember { mutableStateOf<PickerTarget?>(null) }
     var sheet2 by remember { mutableStateOf<RemoteSheet?>(null) }
     var powerSheet by remember { mutableStateOf(false) }
@@ -492,7 +486,7 @@ fun RemoteScreen(
     LaunchedEffect(alone != null) {
         if (alone == null) {
             rose = false
-        } else if (!rose && !inputOpen && !editing) {
+        } else if (!rose && !inputOpen) {
             rose = true
             sheet.bottomSheetState.expand()
         }
@@ -512,8 +506,8 @@ fun RemoteScreen(
     val remoteFloor = SHEET_PEEK + navigationInset
     BottomSheetScaffold(
         scaffoldState = sheet,
-        sheetPeekHeight = if (inputOpen || editing || !soundShown) 0.dp else remoteFloor,
-        sheetSwipeEnabled = !editing && !inputOpen && soundShown,
+        sheetPeekHeight = if (inputOpen || !soundShown) 0.dp else remoteFloor,
+        sheetSwipeEnabled = !inputOpen && soundShown,
         sheetDragHandle = if (soundShown) ({ BottomSheetDefaults.DragHandle() }) else null,
         sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         containerColor = MaterialTheme.colorScheme.background,
@@ -521,23 +515,6 @@ fun RemoteScreen(
             if (soundShown) SoundSheet(state, controller, peeking = sheet.bottomSheetState.targetValue != SheetValue.Expanded)
         },
     ) { padding ->
-        if (editing) {
-            LayoutEditor(
-                state = state,
-                onLayout = controller::updateLayout,
-                onReset = controller::resetLayout,
-                onSwapPin = controller::swapDockSlots,
-                onRemovePin = controller::removeDockPin,
-                onPutBackPin = controller::putBackDockPin,
-                onEditPin = { picker = PickerTarget.Edit(it) },
-                onKind = { index, kind -> picker = if (kind == PinKind.STEPS) PickerTarget.Edit(index) else PickerTarget.Kind(index, kind) },
-                onRestoreSpare = controller::restoreSparePin,
-                onDropSpare = controller::dropSparePin,
-                onDone = { onEditingChange(false) },
-                modifier = Modifier.padding(padding),
-            )
-            return@BottomSheetScaffold
-        }
         AnimatedContent(
             targetState = inputOpen,
             transitionSpec = {
@@ -715,7 +692,7 @@ fun RemoteScreen(
                             picker = PickerTarget.Edit(index)
                         },
                         // An empty dock's one way in: the same editor as ⋮ › Edit dock and Settings.
-                        onCustomise = { onEditingChange(true) },
+                        onCustomise = onEditLayout,
                         onRunSecondary = { _, action ->
                             haptics.click()
                             when (action) {
@@ -796,7 +773,7 @@ fun RemoteScreen(
                             onKeyboard = if (state.dock.holds(DockAction.Remote(RowButton.KEYBOARD))) null else ({ input = InputRules.keyboardKey(input) }),
                             onInput = if (state.dock.holds(DockAction.Remote(RowButton.INPUT))) null else ({ sheet2 = RemoteSheet.INPUTS }),
                             onScenes = onOpenScenes,
-                            onEditDock = { onEditingChange(true) },
+                            onEditDock = onEditLayout,
                             onSettings = onOpenSettings,
                             onGestures = { gesturesSheet = true },
                             update = update,
@@ -917,7 +894,7 @@ fun RemoteScreen(
                                 dockBlock(0.dp)
                                 if (state.dock.spare.isNotEmpty()) {
                                     TextButton(
-                                        onClick = { onEditingChange(true) },
+                                        onClick = onEditLayout,
                                         modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
                                     ) {
                                         Text(stringResource(R.string.dock_spare_notice, state.dock.spare.size), style = MaterialTheme.typography.labelLarge)
@@ -1039,7 +1016,7 @@ fun RemoteScreen(
                         // Pins that didn't fit when the row joined: said once in words, until he decides.
                         if (state.dock.spare.isNotEmpty()) {
                             TextButton(
-                                onClick = { onEditingChange(true) },
+                                onClick = onEditLayout,
                                 modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
                             ) {
                                 Text(stringResource(R.string.dock_spare_notice, state.dock.spare.size), style = MaterialTheme.typography.labelLarge)
@@ -1453,22 +1430,6 @@ fun RemoteScreen(
             onLoadTv = controller::loadTvSettings,
             onDismiss = { picker = null },
         )
-        is PickerTarget.Kind -> ActionPickerSheet(
-            title = stringResource(R.string.layout_kind_pick_title, stringResource(target.kind.label), target.index + 1),
-            state = state,
-            allowRemove = false,
-            onPick = { action ->
-                if (action != null) {
-                    haptics.confirm()
-                    controller.placeDockPin(target.index, DockSlot(action))
-                }
-                picker = null
-            },
-            onLoadTv = controller::loadTvSettings,
-            onDismiss = { picker = null },
-            sheets = true,
-            only = target.kind,
-        )
         is PickerTarget.Edit -> PinEditorSheet(
             index = target.index,
             slot = state.dock.slot(target.index),
@@ -1484,13 +1445,9 @@ fun RemoteScreen(
                 haptics.click()
                 controller.run(action)
             },
-            onEditLayout = if (editing) {
-                null
-            } else {
-                {
-                    picker = null
-                    onEditingChange(true)
-                }
+            onEditLayout = {
+                picker = null
+                onEditLayout()
             },
         )
         null -> Unit

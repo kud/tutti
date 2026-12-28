@@ -2,6 +2,10 @@
 <resources>
     <string name="layout_title">Edit the remote</string>
     <string name="layout_done">Done</string>
+    <string name="layout_discard_title">Discard changes?</string>
+    <string name="layout_discard_body">Your changes to the layout and dock won’t be kept.</string>
+    <string name="layout_discard_confirm">Discard</string>
+    <string name="layout_keep_editing">Keep editing</string>
     <string name="layout_entry">Remote layout</string>
     <string name="layout_entry_detail">Dock, scenes, pad side, pins</string>
     <string name="layout_edit_from_pin">Edit the remote layout</string>

@@ -3180,6 +3180,34 @@ class TuttiController @Inject constructor(
         }
     }
 
+    private var layoutEditSnapshot: Pair<RemoteLayout, DockConfig>? = null
+
+    /** Captures the layout and dock on entering the layout editor, kept across rotations until Done or Cancel. */
+    fun beginLayoutEdit() {
+        if (layoutEditSnapshot == null) {
+            val current = state.value
+            layoutEditSnapshot = current.prefs.layout to current.dock
+        }
+    }
+
+    /** Whether anything in the layout or dock changed since the layout editor opened. */
+    fun hasLayoutEditChanges(current: TuttiUiState = state.value): Boolean {
+        val snapshot = layoutEditSnapshot ?: return false
+        return current.prefs.layout != snapshot.first || current.dock != snapshot.second
+    }
+
+    /** Keeps the edits made in the layout editor and drops the rollback snapshot. */
+    fun commitLayoutEdit() {
+        layoutEditSnapshot = null
+    }
+
+    /** Restores the layout and dock to how they were when the layout editor opened. */
+    fun cancelLayoutEdit() {
+        val snapshot = layoutEditSnapshot ?: return
+        layoutEditSnapshot = null
+        replaceLayout(snapshot.first, snapshot.second)
+    }
+
     /** Scenes, pad and hand back as they shipped; the dock is his and stays. */
     fun resetLayout() {
         scope.launch { store.updatePrefs { it.copy(layout = RemoteLayout()) } }
