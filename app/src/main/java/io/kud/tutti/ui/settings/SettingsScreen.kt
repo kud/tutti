@@ -71,6 +71,8 @@ import io.kud.tutti.controller.TuttiUiState
 import io.kud.tutti.platform.data.AppPrefs
 import io.kud.tutti.platform.data.SecondaryButton
 import io.kud.tutti.platform.data.ThemeMode
+import io.kud.tutti.platform.data.LightPalette
+import io.kud.tutti.platform.data.DarkPalette
 import io.kud.tutti.platform.data.VibrationLevel
 import io.kud.tutti.protocol.bravia.TvSettingCatalog
 import io.kud.tutti.protocol.theatre.TheatreFeature
@@ -588,6 +590,12 @@ private fun AppsPage(state: TuttiUiState, controller: TuttiController) {
 private fun AppearancePage(state: TuttiUiState, controller: TuttiController) {
     SettingsGroup(null, Modifier.padding(top = 8.dp)) {
         ThemeRow(state.prefs.theme, controller::setTheme)
+        if (state.prefs.theme != ThemeMode.DARK) {
+            LightPaletteRow(state.prefs.lightPalette, controller::setLightPalette)
+        }
+        if (state.prefs.theme != ThemeMode.LIGHT) {
+            DarkPaletteRow(state.prefs.darkPalette, controller::setDarkPalette)
+        }
         SwitchRow(
             label = stringResource(R.string.settings_true_black),
             supporting = stringResource(R.string.settings_true_black_detail),
@@ -704,6 +712,47 @@ private fun ThemeRow(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
         options = options,
         onSelect = onChange,
         icon = R.drawable.ic_contrast,
+    )
+}
+
+/** The light theme's colours: the phone's own, the landing page's sand, or monochrome. */
+@Composable
+private fun LightPaletteRow(palette: LightPalette, onChange: (LightPalette) -> Unit) {
+    val options = LightPalette.entries.map { entry ->
+        entry to stringResource(
+            when (entry) {
+                LightPalette.DEFAULT -> R.string.settings_palette_default
+                LightPalette.SAND -> R.string.settings_palette_sand
+                LightPalette.MONO -> R.string.settings_palette_mono
+            },
+        )
+    }
+    OptionsRow(
+        label = stringResource(R.string.settings_light_palette),
+        selected = palette,
+        valueLabel = options.first { it.first == palette }.second,
+        options = options,
+        onSelect = onChange,
+    )
+}
+
+/** The dark theme's colours: the one tutti has always had, or monochrome. */
+@Composable
+private fun DarkPaletteRow(palette: DarkPalette, onChange: (DarkPalette) -> Unit) {
+    val options = DarkPalette.entries.map { entry ->
+        entry to stringResource(
+            when (entry) {
+                DarkPalette.DEFAULT -> R.string.settings_palette_default
+                DarkPalette.MONO -> R.string.settings_palette_mono
+            },
+        )
+    }
+    OptionsRow(
+        label = stringResource(R.string.settings_dark_palette),
+        selected = palette,
+        valueLabel = options.first { it.first == palette }.second,
+        options = options,
+        onSelect = onChange,
     )
 }
 

@@ -43,6 +43,8 @@ import io.kud.tutti.di.preferencesStore
 import io.kud.tutti.platform.bluetooth.HidLink
 import io.kud.tutti.platform.data.AppPrefs
 import io.kud.tutti.platform.data.BarDevice
+import io.kud.tutti.platform.data.DarkPalette
+import io.kud.tutti.platform.data.LightPalette
 import io.kud.tutti.platform.data.Devices
 import io.kud.tutti.platform.data.DockAction
 import io.kud.tutti.platform.data.DockConfig
@@ -149,6 +151,19 @@ class ShowcaseRenders {
 
     @Test fun remoteNoBar() = shoot("9-remote-no-bar") { c, t, _ -> RemoteScreen(Fixture.noBar, c, t, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {}) }
 
+    /** The fixed palettes (2026-12-28): Sand in light, monochrome in dark, then monochrome in light. */
+    @Test fun remoteSand() = shoot("10-remote-sand", LightPalette.SAND, DarkPalette.MONO) { c, t, _ ->
+        RemoteScreen(Fixture.home, c, t, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {})
+    }
+
+    @Test fun remoteMono() = shoot("11-remote-mono", LightPalette.MONO, DarkPalette.MONO) { c, t, _ ->
+        RemoteScreen(Fixture.home, c, t, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {})
+    }
+
+    @Test fun appearanceSand() = shoot("12-appearance-sand", LightPalette.SAND, DarkPalette.MONO) { c, _, _ ->
+        SettingsPageScreen(SettingsCategory.DISPLAY, Fixture.home, c, onBack = {}, onOpenDiagnostic = {}, onPair = {}, onAddBar = {}, onOpenTechnical = {})
+    }
+
     /** A sheet's content on its own, under the status bar, as it reads once pulled up. */
     @Composable
     private fun Sheet(content: @Composable () -> Unit) {
@@ -157,7 +172,12 @@ class ShowcaseRenders {
         }
     }
 
-    private fun shoot(name: String, screen: @Composable (TuttiController, TargetController, String) -> Unit) {
+    private fun shoot(
+        name: String,
+        lightPalette: LightPalette = LightPalette.DEFAULT,
+        darkPalette: DarkPalette = DarkPalette.DEFAULT,
+        screen: @Composable (TuttiController, TargetController, String) -> Unit,
+    ) {
         val dir = out
         assumeTrue("TUTTI_SHOWCASE not set", dir != null)
         dir!!.mkdirs()
@@ -199,7 +219,9 @@ class ShowcaseRenders {
                         compositions++
                         seen = "compose insets: status $status px, navigation $navigation px"
                     }
-                    TuttiTheme(darkTheme = dark, dynamicColor = false) { screen(controller, target, locale) }
+                    TuttiTheme(darkTheme = dark, dynamicColor = false, lightPalette = lightPalette, darkPalette = darkPalette) {
+                        screen(controller, target, locale)
+                    }
                 }
                 // The bars went out before the ComposeView existed: hand them over again now its
                 // insets holder listens, then let two seconds of frames recompose and settle.

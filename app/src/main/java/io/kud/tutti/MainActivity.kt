@@ -131,7 +131,12 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            TuttiTheme(darkTheme = dark, trueBlack = state.prefs.trueBlack) {
+            TuttiTheme(
+                darkTheme = dark,
+                trueBlack = state.prefs.trueBlack,
+                lightPalette = state.prefs.lightPalette,
+                darkPalette = state.prefs.darkPalette,
+            ) {
                 WindowBackground.Follow(this@MainActivity)
                 CompositionLocalProvider(
                     LocalMessages provides remember { Messages() },
