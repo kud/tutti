@@ -50,6 +50,7 @@ object CrashLog {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val exit = lastExit(context) ?: return null
         if (exit.timestamp <= prefs(context).getLong(SEEN_KEY, 0L)) return null
+        if (isReclaim(exit.reason, exit.status, exit.importance)) return null
         val reason = when (exit.reason) {
             ApplicationExitInfo.REASON_CRASH -> "crash"
             ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
@@ -71,6 +72,19 @@ object CrashLog {
             trace?.let { appendLine(); append(it) }
         }
     }
+
+    /**
+     * A SIGKILL while tutti was not in front (a service, cached or idle process) is the system
+     * taking the memory back, which many phones record as a signal rather than as low memory.
+     * It is how an idle app normally ends, so it is not a crash and never opens the dialog.
+     * Any other signal, or a SIGKILL while tutti was on screen, still is reported.
+     */
+    internal fun isReclaim(reason: Int, status: Int, importance: Int): Boolean =
+        reason == ApplicationExitInfo.REASON_SIGNALED &&
+            status == SIGKILL &&
+            importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
+
+    private const val SIGKILL = 9
 
     private fun lastExit(context: Context): ApplicationExitInfo? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
