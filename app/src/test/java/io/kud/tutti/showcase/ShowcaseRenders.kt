@@ -325,7 +325,7 @@ class ShowcaseRenders {
  * default names. Set up as on Erwann's phone: the D-pad, an icons-only dock of two rows (the round
  * row joined in, then his pins), and the starter scenes named in the phone's language.
  */
-private object Fixture {
+internal object Fixture {
     private fun app(id: String, name: String) = KnownApp("app.invented.$id", name)
 
     val apps = listOf(
