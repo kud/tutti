@@ -3,12 +3,7 @@ package io.kud.tutti.ui.remote
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.RowScope
@@ -196,21 +191,13 @@ fun BarInputRow(state: TuttiUiState, controller: TuttiController, modifier: Modi
         }
         val choices = visibleBarInputs(barInputChoices(current), state.prefs.hiddenBarInputs, current)
         val scrolls = barInputScrolls(choices.size, LocalDensity.current.fontScale)
-        val scheme = MaterialTheme.colorScheme
-        Row(
-            Modifier
-                .fillMaxWidth()
+        io.kud.tutti.ui.common.SegmentedTrack(
+            enabled = reason == null,
+            scrollable = scrolls,
+            shape = INPUT_TRACK_SHAPE,
+            modifier = Modifier
                 .padding(top = 6.dp)
-                .alpha(if (reason == null) 1f else 0.55f)
-                .clip(INPUT_TRACK_SHAPE)
-                .background(scheme.surfaceContainerHigh)
-                .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.4f), INPUT_TRACK_SHAPE)
-                .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                .padding(4.dp)
-                .height(IntrinsicSize.Min)
-                .selectableGroup()
                 .semantics { contentDescription = described },
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             choices.forEach { option ->
                 InputSegment(

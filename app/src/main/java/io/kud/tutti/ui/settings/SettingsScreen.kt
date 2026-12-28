@@ -79,8 +79,6 @@ import io.kud.tutti.ui.common.AppIcon
 import io.kud.tutti.ui.common.OptionsRow
 import io.kud.tutti.ui.common.OpensChevron
 import io.kud.tutti.ui.common.ProblemNote
-import io.kud.tutti.ui.common.SegmentedOption
-import io.kud.tutti.ui.common.SegmentedTrack
 import io.kud.tutti.ui.common.SettingsGroup
 import io.kud.tutti.ui.common.SettingsRow
 import io.kud.tutti.ui.common.SwitchRow
@@ -690,26 +688,22 @@ fun LinkRow(
 
 @Composable
 private fun ThemeRow(mode: ThemeMode, onChange: (ThemeMode) -> Unit) {
-    SettingsRow(
-        title = stringResource(R.string.settings_theme),
+    val options = ThemeMode.entries.map { entry ->
+        entry to stringResource(
+            when (entry) {
+                ThemeMode.SYSTEM -> R.string.settings_theme_system
+                ThemeMode.LIGHT -> R.string.settings_theme_light
+                ThemeMode.DARK -> R.string.settings_theme_dark
+            },
+        )
+    }
+    OptionsRow(
+        label = stringResource(R.string.settings_theme),
+        selected = mode,
+        valueLabel = options.first { it.first == mode }.second,
+        options = options,
+        onSelect = onChange,
         icon = R.drawable.ic_contrast,
-        footer = {
-            SegmentedTrack(Modifier.padding(top = 8.dp)) {
-                ThemeMode.entries.forEach { entry ->
-                    SegmentedOption(
-                        label = stringResource(
-                            when (entry) {
-                                ThemeMode.SYSTEM -> R.string.settings_theme_system
-                                ThemeMode.LIGHT -> R.string.settings_theme_light
-                                ThemeMode.DARK -> R.string.settings_theme_dark
-                            },
-                        ),
-                        selected = entry == mode,
-                        onClick = { onChange(entry) },
-                    )
-                }
-            }
-        },
     )
 }
 

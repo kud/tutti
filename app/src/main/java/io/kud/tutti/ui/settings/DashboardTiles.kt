@@ -80,12 +80,17 @@ private fun Tile(item: DashItem, onTile: (DashTile) -> Unit, onAction: (DashActi
     // that needs him wears the emphasis, a raised surface inside an outline, with its one action.
     val needs = item.needsYou
     val colors = MaterialTheme.colorScheme
+    val iconTint = if (item.mark == io.kud.tutti.ui.common.Status.OK) colors.primary else colors.onSurfaceVariant
     Surface(
         onClick = { onTile(item.tile) },
         modifier = modifier.heightIn(min = 72.dp),
         shape = TileShape,
         color = if (needs) NeedsYouSurface() else colors.surfaceContainer,
-        border = if (needs) BorderStroke(1.5.dp, colors.outline) else null,
+        border = if (needs) {
+            BorderStroke(1.5.dp, colors.outline)
+        } else {
+            BorderStroke(io.kud.tutti.ui.common.TONAL_BORDER_WIDTH, colors.outlineVariant.copy(alpha = io.kud.tutti.ui.common.TONAL_BORDER_ALPHA))
+        },
     ) {
         // Half a phone is too narrow for "Synchronisation" beside an icon (Erwann, 2026-11-06: no
         // cut tile names), so a half tile wears its icon on top and gives the name its whole width;
@@ -100,12 +105,12 @@ private fun Tile(item: DashItem, onTile: (DashTile) -> Unit, onAction: (DashActi
         val beside = label != null && width != null && actionBeside(item.mark, words, label, width - if (wide) 36.dp else 0.dp)
         Row(verticalAlignment = if (needs && (beside || label == null)) Alignment.CenterVertically else Alignment.Top) {
             if (wide) {
-                Icon(painterResource(tileIcon(item.tile)), contentDescription = null, modifier = Modifier.size(24.dp))
+                Icon(painterResource(tileIcon(item.tile)), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
             }
             Column(Modifier.weight(1f)) {
                 if (!wide) {
-                    Icon(painterResource(tileIcon(item.tile)), contentDescription = null, modifier = Modifier.size(24.dp))
+                    Icon(painterResource(tileIcon(item.tile)), contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.height(8.dp))
                 }
                 Text(
@@ -139,7 +144,7 @@ private fun Tile(item: DashItem, onTile: (DashTile) -> Unit, onAction: (DashActi
     }
 }
 
-private val TileShape = RoundedCornerShape(16.dp)
+private val TileShape = io.kud.tutti.ui.common.TONAL_CARD_SHAPE
 
 /** Gives [content] its width only when [measure] is set; otherwise lays it out plainly (null). */
 @Composable

@@ -50,11 +50,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -452,25 +451,19 @@ private fun DockLabelsRow(labels: DockLabels, onLabels: (DockLabels) -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         // Three words, never glyphs alone: the choice is between words and glyphs.
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            DockLabels.entries.forEachIndexed { index, entry ->
-                SegmentedButton(
+        SegmentedTrack {
+            DockLabels.entries.forEach { entry ->
+                SegmentedOption(
+                    label = stringResource(
+                        when (entry) {
+                            DockLabels.ICON -> R.string.layout_dock_labels_icon
+                            DockLabels.BOTH -> R.string.layout_dock_labels_both
+                            DockLabels.NAME -> R.string.layout_dock_labels_name
+                        },
+                    ),
                     selected = entry == labels,
                     onClick = { onLabels(entry) },
-                    shape = SegmentedButtonDefaults.itemShape(index, DockLabels.entries.size),
-                ) {
-                    Text(
-                        stringResource(
-                            when (entry) {
-                                DockLabels.ICON -> R.string.layout_dock_labels_icon
-                                DockLabels.BOTH -> R.string.layout_dock_labels_both
-                                DockLabels.NAME -> R.string.layout_dock_labels_name
-                            },
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                )
             }
         }
     }

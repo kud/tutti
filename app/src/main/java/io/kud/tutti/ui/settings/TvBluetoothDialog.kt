@@ -17,11 +17,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -136,14 +135,13 @@ fun TvBluetoothDialog(targets: TargetController, hid: HidLink, onDismiss: () -> 
                 if (tv != null && linked != null) {
                     Text(stringResource(R.string.bt_layout), style = MaterialTheme.typography.titleSmall)
                     val layouts = tv.layouts()
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        layouts.forEachIndexed { index, layout ->
-                            SegmentedButton(
+                    SegmentedTrack {
+                        layouts.forEach { layout ->
+                            SegmentedOption(
+                                label = layoutLabel(layout),
                                 selected = layout == tv.layout(),
                                 onClick = { scope.launch { targets.setLayout(tv.id, layout) } },
-                                shape = SegmentedButtonDefaults.itemShape(index, layouts.size),
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(layoutLabel(layout), maxLines = 1) }
+                            )
                         }
                     }
                     Text(stringResource(R.string.bt_layout_explain), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

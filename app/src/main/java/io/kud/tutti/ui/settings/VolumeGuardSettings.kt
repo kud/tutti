@@ -34,7 +34,7 @@ import io.kud.tutti.ui.common.tabular
 internal fun VolumeGuardRows(prefs: AppPrefs, onChange: (enabled: Boolean, level: Int) -> Unit) {
     val haptics = rememberHaptics()
     val level = VolumeRules.threshold(prefs.volumeGuardLevel)
-    Column {
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(1.dp)) {
         SwitchRow(
             label = stringResource(R.string.settings_guard),
             supporting = if (prefs.volumeGuard) stringResource(R.string.settings_guard_summary, level) else stringResource(R.string.settings_guard_off_summary),
