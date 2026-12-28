@@ -35,11 +35,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -584,20 +583,17 @@ private fun StepRow(
  * A key step's "Press" / "Hold" pair (2026-10-24): quiet, read as radio buttons, Press by
  * default. The picker only ever picks a press; holding is chosen here, per step.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PressOrHold(long: Boolean, onHold: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val group = stringResource(R.string.pin_press_or_hold)
-    SingleChoiceSegmentedButtonRow(modifier.semantics { contentDescription = group }) {
-        listOf(false to R.string.pin_press, true to R.string.pin_hold).forEachIndexed { index, (hold, text) ->
-            SegmentedButton(
+    SegmentedTrack(modifier.semantics { contentDescription = group }) {
+        listOf(false to R.string.pin_press, true to R.string.pin_hold).forEach { (hold, text) ->
+            SegmentedOption(
+                label = stringResource(text),
                 selected = long == hold,
+                textStyle = MaterialTheme.typography.labelMedium,
                 onClick = { if (long != hold) onHold(hold) },
-                shape = SegmentedButtonDefaults.itemShape(index, 2),
-                icon = { SegmentedButtonDefaults.Icon(active = long == hold) },
-            ) {
-                Text(stringResource(text), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-            }
+            )
         }
     }
 }

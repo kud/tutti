@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -42,30 +41,36 @@ import io.kud.tutti.R
 import io.kud.tutti.ui.motion.Motion
 
 /**
- * The settings language (the Lawnchair-style mock, 2026-10-23): a titled group is one rounded
- * card, its rows stacked 2 dp apart so the background reads as the divider. Every row has the
- * same anatomy: an optional icon in a tonal disc, a title, one detail line, an optional footer,
- * and one trailing control.
+ * The shared settings language: a titled group is one calm tonal card ([TONAL_CARD_SHAPE]) with a
+ * hairline border and 1 dp tinted seams between rows, matching the Sound and Power sheets. Every
+ * row shares the same flat anatomy: an optional clean icon, a title, one detail line, an optional
+ * footer, and one trailing control.
  *
- * Rhythm: 16 dp page margin, 16 dp inside a row, 2 dp between rows, 24 dp above a group title.
+ * Rhythm: 16 dp page margin, 16 dp inside a row, 1 dp hairline between rows, 24 dp above a group title.
  */
 @Composable
 fun SettingsGroup(title: String?, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth()) {
         if (title != null) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = scheme.onSurface,
                 // A header, for TalkBack's heading navigation (2026-11-12: Settings has five).
-                modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
+                modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 22.dp, bottom = 8.dp).semantics { heading() },
             )
         }
         Column(
-            Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(GroupShape),
+            Modifier
+                .padding(horizontal = 16.dp)
+                .fillMaxWidth()
+                .clip(GroupShape)
+                .background(scheme.outlineVariant.copy(alpha = TONAL_DIVIDER_ALPHA))
+                .border(TONAL_BORDER_WIDTH, scheme.outlineVariant.copy(alpha = TONAL_BORDER_ALPHA), GroupShape),
             verticalArrangement = Arrangement.spacedBy(RowGap),
         ) {
-            CompositionLocalProvider(LocalRowSurface provides MaterialTheme.colorScheme.surfaceContainer) {
+            CompositionLocalProvider(LocalRowSurface provides scheme.surfaceContainer) {
                 content()
             }
         }
@@ -106,7 +111,7 @@ fun SettingsRow(
             .fillMaxWidth()
             .background(LocalRowSurface.current)
             .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = role, onClick = onClick) else Modifier)
-            .heightIn(min = 64.dp)
+            .heightIn(min = 60.dp)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -179,13 +184,14 @@ fun ColumnScope.RevealRow(visible: Boolean, content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** Clean, flat leading glyph matching PowerSheet and SoundSheet rows without a heavy circular disc. */
 @Composable
 internal fun RowIcon(@DrawableRes icon: Int, modifier: Modifier) {
     Box(
-        modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        modifier.size(24.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+        Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -203,6 +209,6 @@ internal fun Notice(text: String) {
     }
 }
 
-private val GroupShape = RoundedCornerShape(20.dp)
-private val RowGap = 2.dp
+private val GroupShape = TONAL_CARD_SHAPE
+private val RowGap = 1.dp
 internal const val DISABLED_ALPHA = 0.6f

@@ -351,19 +351,9 @@ private fun PowerTile(
 @Composable
 private fun GroupedSheetCard(
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(20.dp)
-    Column(
-        modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(scheme.surfaceContainerHigh)
-            .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape),
-    ) {
-        content()
-    }
+    io.kud.tutti.ui.common.TonalCard(modifier = modifier, content = content)
 }
 
 /** A slim, clean row inside [GroupedSheetCard] without a heavy square icon badge. */

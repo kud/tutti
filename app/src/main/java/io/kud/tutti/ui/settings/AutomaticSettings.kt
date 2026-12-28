@@ -193,7 +193,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NightHoursRows(prefs:
         notice = if (window.enabled && window.start == window.end) stringResource(R.string.auto_night_same) else null,
     )
     RevealRow(visible = window.enabled) {
-        androidx.compose.foundation.layout.Column {
+        androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(1.dp)) {
             SettingsRow(
                 title = stringResource(R.string.auto_night_from),
                 detail = from,

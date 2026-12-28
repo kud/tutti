@@ -738,54 +738,39 @@ private fun RangeRow(setting: TvSetting, label: String, reason: String?, onSet: 
     val max = candidate.max ?: 100.0
     val step = candidate.step?.takeIf { it > 0 } ?: 1.0
     val current = setting.currentValue?.toDoubleOrNull() ?: min
+    val haptics = io.kud.tutti.ui.common.rememberHaptics()
     var dragging by remember(setting.target) { mutableStateOf<Float?>(null) }
     val shown = dragging ?: current.toFloat()
     val ticks = ((max - min) / step).roundToInt() - 1
     val signed = min < 0
     val valueText = format(shown.toDouble(), step, signed)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(LocalRowSurface.current)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .alpha(if (reason == null) 1f else 0.6f),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            if (reason == null) Text(valueText, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 16.dp))
-        }
-        if (reason != null) {
-            Text(
-                reason,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Slider(
-            value = shown,
-            onValueChange = { dragging = it },
-            onValueChangeFinished = {
-                dragging?.let { value ->
-                    val snapped = min + ((value - min) / step).roundToInt() * step
-                    onSet(format(snapped, step, signed = false))
-                }
-                dragging = null
-            },
-            valueRange = min.toFloat()..max.toFloat(),
-            steps = if (ticks in 1..100) ticks else 0,
-            enabled = reason == null,
-            modifier = Modifier.semantics {
-                contentDescription = label
-                stateDescription = if (reason == null) valueText else "$valueText, $reason"
-            },
-        )
-        Row(Modifier.fillMaxWidth()) {
-            val ends = MaterialTheme.typography.labelSmall
-            Text(format(min, step, signed), style = ends, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-            Text(format(max, step, signed), style = ends, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    io.kud.tutti.ui.common.LabeledSlider(
+        label = label,
+        value = shown,
+        valueRange = min.toFloat()..max.toFloat(),
+        valueText = valueText,
+        onValueChange = { next ->
+            val prevStep = ((shown - min) / step).roundToInt()
+            val nextStep = ((next - min) / step).roundToInt()
+            if (nextStep != prevStep) haptics.tick()
+            dragging = next
+        },
+        onValueChangeFinished = {
+            dragging?.let { value ->
+                val snapped = min + ((value - min) / step).roundToInt() * step
+                onSet(format(snapped, step, signed = false))
+            }
+            dragging = null
+        },
+        steps = if (ticks in 1..100) ticks else 0,
+        reason = reason,
+        inlineReason = false,
+        rangeEnds = format(min, step, signed) to format(max, step, signed),
+        contentDescription = label,
+        stateDescription = if (reason == null) valueText else "$valueText, $reason",
+        titleStyle = MaterialTheme.typography.bodyLarge,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    )
 }
 
 /**

@@ -1,35 +1,25 @@
 package io.kud.tutti.ui.common
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -37,23 +27,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
 
 /**
@@ -112,10 +105,10 @@ fun <T> ChoiceRow(
 
 /**
  * Every list of choices in tutti that doesn't fit segments: a [TuttiSheet] titled with the
- * setting, one radio row per option. The chosen row carries the tick and its name in semibold, so
- * it never rests on colour; TalkBack hears each row as a radio button, selected or not. A refused
- * option wears the warning glyph and the word. Choosing closes the sheet; a long press pins an
- * option where [onPin] allows it (design.md, gestures: a value's menu would have one row).
+ * setting, one radio row per option inside a [TonalCard]. The chosen row carries the tick and its
+ * name in semibold, so it never rests on colour; TalkBack hears each row as a radio button,
+ * selected or not. A refused option wears the warning glyph and the word. Choosing closes the
+ * sheet; a long press pins an option where [onPin] allows it.
  */
 @Composable
 fun <T> ChoiceSheet(
@@ -140,7 +133,7 @@ fun <T> ChoiceSheet(
                 Text(
                     title,
                     style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.semantics { heading() }.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    modifier = Modifier.semantics { heading() }.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
                 )
             },
         ) {
@@ -148,51 +141,56 @@ fun <T> ChoiceSheet(
                 Modifier
                     .fillMaxWidth()
                     .verticalScroll(scroll)
-                    .selectableGroup()
-                    .padding(bottom = 16.dp),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             ) {
-                for ((value, text) in options) {
-                    val chosen = value == selected
-                    val isRefused = value in refused
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = chosen,
-                                role = Role.RadioButton,
-                                onClick = {
-                                    if (!chosen) feedback.select()
-                                    onSelect(value)
-                                },
-                            )
-                            .then(
-                                if (onPin != null && canPin(value)) {
-                                    Modifier.holdForMenu(pinLabel, RectangleShape) {
-                                        feedback.longPress()
-                                        onDismiss()
-                                        onPin(value, text)
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            )
-                            .heightIn(min = 56.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                            when {
-                                chosen -> Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                isRefused -> Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                TonalCard(Modifier.selectableGroup()) {
+                    options.forEachIndexed { index, (value, text) ->
+                        val chosen = value == selected
+                        val isRefused = value in refused
+                        if (index > 0) {
+                            TonalDivider(Modifier.padding(start = 52.dp, end = 16.dp))
                         }
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            if (isRefused) "$text · $refusedWord" else text,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = chosen,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        if (!chosen) feedback.select()
+                                        onSelect(value)
+                                    },
+                                )
+                                .then(
+                                    if (onPin != null && canPin(value)) {
+                                        Modifier.holdForMenu(pinLabel, RectangleShape) {
+                                            feedback.longPress()
+                                            onDismiss()
+                                            onPin(value, text)
+                                        }
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .heightIn(min = 56.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    chosen -> Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                                    isRefused -> Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Text(
+                                if (isRefused) "$text · $refusedWord" else text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (chosen) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -270,13 +268,9 @@ fun TuttiMenu(
 }
 
 /**
- * A choice among a short list: segments when [SegmentFit] says every label fits at this width and
- * font size, else the [ChoiceRow] menu (2026-10-26). Segments show every option in place;
- * the chosen one is filled and carries a tick above its name, so it never rests on colour. The
- * name and, while the setting can't change, its reason sit above the row, whose segments are then
- * disabled. A tap is optimistic like the menu's: the caller's state moves first, and a failure
- * puts the tick back where the device says it is. TalkBack hears the setting, then each option as
- * a radio button; a long press pins an option where [onPin] allows it, as in the menu.
+ * A choice among a short list: [SegmentedTrack] segments when [SegmentFit] says every label fits at
+ * this width and font size, else the [ChoiceRow] sheet (2026-10-26). Segments share the exact
+ * pill-in-track style as the Sound sheet.
  */
 @Composable
 fun <T> OptionsRow(
@@ -297,11 +291,13 @@ fun <T> OptionsRow(
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val style = MaterialTheme.typography.labelMedium
+        val boldStyle = style.copy(fontWeight = FontWeight.SemiBold)
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val count = options.size.coerceAtLeast(1)
-        val textWidth = (maxWidth - ROW_PADDING * 2) / count - SEGMENT_INSET * 2
-        val lines = remember(options, textWidth, style, density) {
+        val trackInner = maxWidth - ROW_PADDING * 2 - TRACK_PADDING * 2 - TRACK_GAP * (count - 1)
+        val textWidth = trackInner / count - SEGMENT_INSET * 2
+        val lines = remember(options, textWidth, boldStyle, density) {
             val px = with(density) { textWidth.roundToPx() }
             if (px <= 0) {
                 null
@@ -310,8 +306,8 @@ fun <T> OptionsRow(
                     options.map { (_, text) ->
                         val words = text.split(' ').filter { it.isNotEmpty() }
                         SegmentFit.Label(
-                            longestWordFits = words.all { measurer.measure(it, style, softWrap = false, maxLines = 1).size.width <= px },
-                            lines = measurer.measure(text, style, constraints = Constraints(maxWidth = px)).lineCount,
+                            longestWordFits = words.all { measurer.measure(it, boldStyle, softWrap = false, maxLines = 1).size.width <= px },
+                            lines = measurer.measure(text, boldStyle, constraints = Constraints(maxWidth = px)).lineCount,
                         )
                     },
                 )
@@ -325,8 +321,16 @@ fun <T> OptionsRow(
         } else {
             val refusedNote = options.filter { it.first in refused }.joinToString { it.second }.ifEmpty { null }
                 ?.let { stringResource(R.string.choice_refused_note, it) }
+            // Keep inline check mark only when every SemiBold label fits beside the check mark without ellipsising.
+            val singleLineTextWidth = textWidth - INLINE_ICON_WIDTH
+            val inlineFits = lines == 1 && with(density) { singleLineTextWidth.roundToPx() }.let { px ->
+                px > 0 && options.all { (_, text) -> measurer.measure(text, boldStyle, softWrap = false, maxLines = 1).size.width <= px }
+            }
             Segments(
-                label, selected, options, onSelect, reason, onPin, canPin, textWidth, lines, style,
+                label, selected, options, onSelect, reason, onPin, canPin,
+                minLines = if (inlineFits) 1 else lines,
+                maxLines = if (inlineFits) 1 else lines.coerceAtLeast(2),
+                style = style,
                 detail = supporting,
                 notice = notice ?: refusedNote,
                 icon = icon,
@@ -337,7 +341,6 @@ fun <T> OptionsRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun <T> Segments(
     label: String,
@@ -347,8 +350,8 @@ private fun <T> Segments(
     reason: String?,
     onPin: ((T, String) -> Unit)?,
     canPin: (T) -> Boolean,
-    textWidth: Dp,
-    lines: Int,
+    minLines: Int,
+    maxLines: Int,
     style: TextStyle,
     detail: String?,
     notice: String?,
@@ -395,63 +398,46 @@ private fun <T> Segments(
                 footer?.invoke()
             }
         }
-        SingleChoiceSegmentedButtonRow(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp)
+        SegmentedTrack(
+            enabled = reason == null,
+            modifier = Modifier
+                .padding(top = 10.dp)
                 .semantics { contentDescription = described },
         ) {
-            options.forEachIndexed { index, (value, text) ->
+            options.forEach { (value, text) ->
                 val chosen = value == selected
                 val isRefused = value in refused
-                val shape = SegmentedButtonDefaults.itemShape(index, options.size)
-                SegmentedButton(
+                SegmentedOption(
+                    label = text,
                     selected = chosen,
+                    enabled = reason == null,
+                    refused = isRefused,
+                    minLines = minLines,
+                    maxLines = maxLines,
+                    textStyle = style,
                     onClick = {
                         if (!chosen) {
                             feedback.select()
                             onSelect(value)
                         }
                     },
-                    enabled = reason == null,
-                    shape = shape,
-                    // The tick sits above the name instead, so the name keeps the segment's width.
-                    icon = {},
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
                         .semantics { if (isRefused) stateDescription = refusedWord }
                         .then(
                             if (onPin != null && canPin(value)) {
-                                Modifier.holdForMenu(pinLabel, shape, enabled = reason == null, onRefused = feedback::bump) { onPin(value, text) }
+                                Modifier.holdForMenu(pinLabel, SEGMENTED_PILL_SHAPE, enabled = reason == null, onRefused = feedback::bump) { onPin(value, text) }
                             } else {
                                 Modifier
                             },
                         ),
-                ) {
-                    // Wider than Material's padded slot: the name may use the segment's inset too.
-                    Column(Modifier.requiredWidth(textWidth), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(SegmentedButtonDefaults.IconSize)) {
-                            when {
-                                chosen -> Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
-                                isRefused -> Icon(painterResource(R.drawable.ic_warning), contentDescription = null, modifier = Modifier.size(SegmentedButtonDefaults.IconSize))
-                            }
-                        }
-                        Text(
-                            text,
-                            style = style,
-                            fontWeight = if (chosen) FontWeight.SemiBold else null,
-                            textAlign = TextAlign.Center,
-                            minLines = lines,
-                            maxLines = lines,
-                        )
-                    }
-                }
+                )
             }
         }
     }
 }
 
 private val ROW_PADDING = 16.dp
-
-/** How much of a segment's side the name may not use: its border and a hair. */
-private val SEGMENT_INSET = 4.dp
+private val TRACK_PADDING = 4.dp
+private val TRACK_GAP = 4.dp
+private val SEGMENT_INSET = 7.dp
+private val INLINE_ICON_WIDTH = 17.dp
