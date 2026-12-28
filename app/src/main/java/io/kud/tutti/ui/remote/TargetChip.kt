@@ -1,6 +1,6 @@
 package io.kud.tutti.ui.remote
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -56,9 +55,10 @@ internal fun linkWords(link: RemoteLink): String = stringResource(
 )
 
 /**
- * Where the remote's keys go (2026-10-25): the target's glyph and its name in words, a quiet
- * outlined chip beside the system chip. A tap opens [TargetSheet]. Shown only when there is a
- * choice ([targetChipShown]); the caller doesn't place it otherwise.
+ * Where the remote's keys go (2026-10-25): the target's glyph on a quiet outlined 48 dp key beside
+ * the system chip, whose second line says its name ([targetWords]). One size whatever the target,
+ * so changing it never resizes the chip (Erwann, 2026-12-28). A tap opens [TargetSheet]. Shown only
+ * when there is a choice ([targetChipShown]); the caller doesn't place it otherwise.
  *
  * TalkBack hears the chip as "Remote controls Laptop" and, once per real change, "Controlling
  * Laptop" ([targetAnnounced]): a target must hold [TARGET_SETTLE_MS] before it is said, so a blip
@@ -88,8 +88,7 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .widthIn(max = 160.dp)
+            .size(48.dp)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
@@ -99,19 +98,9 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
                 }
             },
     ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             val icon = if (current.bluetoothMode) R.drawable.ic_bluetooth else current.kind.glyph()
             Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-            Text(
-                current.name,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
@@ -196,24 +185,19 @@ private fun TargetSheetRow(
 }
 
 /**
- * The quiet link indicator (2026-10-25): glyph and the word "Bluetooth", only while keys go
- * over Bluetooth ([linkIndicatorShown]). Not a button and not a status colour; TalkBack reads
- * "Keys go over Bluetooth".
+ * The system chip's second line when the keys don't simply go to the TV over the network: the
+ * computer by name with its link ("Laptop · Bluetooth", "Laptop · Not connected"), or "Over
+ * Bluetooth" for the TV itself.
+ * Null in the normal case. These words stood beside the chip until 2026-12-28, where each of them
+ * changed the chip's width.
  */
 @Composable
-fun LinkIndicator(link: RemoteLink, modifier: Modifier = Modifier) {
-    if (!linkIndicatorShown(link)) return
-    val said = stringResource(R.string.link_indicator_bluetooth)
-    Row(
-        modifier.clearAndSetSemantics { contentDescription = said },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(painterResource(R.drawable.ic_bluetooth), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            stringResource(R.string.link_bluetooth),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+internal fun targetWords(current: TargetRow?, link: RemoteLink): String? {
+    val bluetooth = linkIndicatorShown(link)
+    return when {
+        current?.kind == TargetKind.COMPUTER && bluetooth -> stringResource(R.string.target_line_bluetooth, current.name)
+        current?.kind == TargetKind.COMPUTER -> "${current.name} · ${linkWords(link)}"
+        bluetooth -> stringResource(R.string.target_link_bluetooth)
+        else -> null
     }
 }

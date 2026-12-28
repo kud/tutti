@@ -60,7 +60,14 @@ private fun Link.isDown() = this == Link.UNREACHABLE || this == Link.NEEDS_PAIRI
  * one device drops ("Bar 9 injoignable").
  */
 @Composable
-fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Modifier, showNow: Boolean = true) {
+fun SystemChip(
+    state: TuttiUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showNow: Boolean = true,
+    /** Where the keys go when that isn't simply the TV over the network ([targetWords]): the second line says it. */
+    keysGo: String? = null,
+) {
     val tv = state.devices.tv
     val bar = state.devices.bar
     // The shown link (TvLinkRule): the link as it is. A drop reads "Reconnecting…" at once, with the
@@ -124,7 +131,7 @@ fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Mo
             if (pulse.value > 0f) drawRoundRect(pulseColor.copy(alpha = pulse.value), cornerRadius = CornerRadius(24.dp.toPx()))
         },
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             // Ring to dot (and back) is a short fade between shapes; the colour follows on its own.
             Crossfade(
                 dotState,
@@ -137,10 +144,11 @@ fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Mo
             ) { shape ->
                 StatusDot(shape, dot, Modifier.size(12.dp), turning = !reduced)
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             // The chip is always two lines tall, whatever it has to say: a silent ghost of both
             // lines holds the height, so connecting, landing or losing a device never moves the
-            // remote below it. One-line states sit centred in that height.
+            // remote below it. With a device set up both lines are always filled, so the name never
+            // slides between the middle and the top (Erwann, 2026-12-28); only "No device" is centred.
             Box(contentAlignment = Alignment.CenterStart) {
                 Column(Modifier.alpha(0f).clearAndSetSemantics {}) {
                     Text(" ", style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -198,8 +206,18 @@ fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Mo
                             // What is on screen: the tuner's channel and programme, an input, or the
                             // app the catalogue knows (daily-state: now playing). Text says it all;
                             // the app's icon is decoration beside its name. While the now-showing
-                            // card says it ([showNow] off), the chip keeps to one line.
-                            nowShowing(state)?.takeIf { showNow }?.let { now ->
+                            // card says it ([showNow] off), or with nothing to name, the line
+                            // stays and says "Connected".
+                            val now = nowShowing(state)?.takeIf { showNow && keysGo == null }
+                            if (now == null) {
+                                Text(
+                                    keysGo ?: stringResource(R.string.system_connected),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else {
                                 val what = when (now) {
                                     is NowShowing.Channel -> now.text ?: stringResource(R.string.system_tv_channel)
                                     is NowShowing.Input -> now.title
