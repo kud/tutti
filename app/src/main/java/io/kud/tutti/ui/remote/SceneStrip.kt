@@ -294,13 +294,17 @@ fun ScenePill(
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(glyphRes(ui.scene.glyph)), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+        // The check takes the glyph's place rather than a place of its own, so a scene coming on
+        // never pushes the pills beside it (Erwann, 2026-12-28).
+        val active = ui.status == SceneStatus.ACTIVE && !failed
+        Icon(
+            painterResource(if (active) R.drawable.ic_check else glyphRes(ui.scene.glyph)),
+            contentDescription = if (active) stringResource(R.string.scenes_active) else null,
+            tint = content,
+            modifier = Modifier.size(18.dp),
+        )
         Spacer(Modifier.width(6.dp))
         Text(ui.scene.name, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1)
-        if (ui.status == SceneStatus.ACTIVE && !failed) {
-            Spacer(Modifier.width(6.dp))
-            Icon(painterResource(R.drawable.ic_check), contentDescription = stringResource(R.string.scenes_active), tint = content, modifier = Modifier.size(16.dp))
-        }
         if (failed) {
             Spacer(Modifier.width(6.dp))
             Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = content, modifier = Modifier.size(14.dp))

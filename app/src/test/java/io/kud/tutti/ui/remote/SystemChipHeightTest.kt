@@ -13,6 +13,7 @@ import io.kud.tutti.controller.TuttiUiState
 import io.kud.tutti.controller.TvShown
 import io.kud.tutti.showcase.Fixture
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,6 +29,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class SystemChipHeightTest {
     @get:Rule val rule = createComposeRule()
+
+    /** The app's icon decodes off the main thread: see [Fixture.warm]. */
+    @Before fun warm() = Fixture.warm()
 
     @Test
     fun everyStateTakesTheSameHeight() {

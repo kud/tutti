@@ -750,12 +750,14 @@ fun RemoteScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // The chip's "On the TV" line steps aside while the card below says it.
-                        SystemChip(state, onClick = { connectionsSheet = true }, modifier = Modifier.weight(1f), showNow = !cardShown)
                         val rows = targetRows(targets)
-                        if (linkIndicatorShown(targets.link)) {
-                            Spacer(Modifier.width(4.dp))
-                            LinkIndicator(targets.link)
-                        }
+                        SystemChip(
+                            state,
+                            onClick = { connectionsSheet = true },
+                            modifier = Modifier.weight(1f),
+                            showNow = !cardShown,
+                            keysGo = targetWords(currentTarget(rows), targets.link),
+                        )
                         if (targetChipShown(rows)) {
                             currentTarget(rows)?.let { current ->
                                 Spacer(Modifier.width(4.dp))
