@@ -130,7 +130,7 @@ class ShowcaseRenders {
     @Test fun remote() = shoot("1-remote") { c, t, _ -> RemoteScreen(Fixture.home, c, t, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {}) }
 
     @Test fun apps() = shoot("2-apps") { _, _, _ ->
-        Sheet { AppsSheetContent(Fixture.home, onLaunch = { null }, onLaunched = {}, onAllApps = {}, onPin = { _, _ -> }, recents = Fixture.recents) }
+        Sheet { AppsSheetContent(Fixture.home, onLaunch = { null }, onLaunched = {}, onAllApps = {}, onPin = { _, _ -> }, recents = Fixture.recents, onPlayStoreTv = {}) }
     }
 
     @Test fun sound() = shoot("3-sound") { c, _, _ -> Sheet { SoundSheet(Fixture.home, c) } }
