@@ -109,7 +109,7 @@ class KeepAliveService : Service() {
         }
         scope.launch {
             // The media controls went (turned off, or the TV did): carry on with a notification of our own.
-            QuickNotifications.posted.collect { posted -> if (!posted && onMediaControls && holding) show() }
+            QuickNotifications.posted.collect { posted -> if (posted == null && onMediaControls && holding) show() }
         }
     }
 
