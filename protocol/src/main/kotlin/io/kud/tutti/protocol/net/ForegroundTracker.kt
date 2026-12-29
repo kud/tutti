@@ -22,3 +22,8 @@ class ForegroundTracker {
         return if (changingConfigurations) "app: background (configuration change)" else "app: background"
     }
 }
+
+/** The line for the sessions stopped on purpose, so it is not read as an outage. */
+object SessionLines {
+    fun stopped(afterMillis: Long): String = "app: no holder for ${afterMillis / 1000} s, sessions stopped"
+}

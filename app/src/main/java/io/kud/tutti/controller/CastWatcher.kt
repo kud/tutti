@@ -74,6 +74,8 @@ class CastWatcher(
     context: Flow<CastContext> = emptyFlow(),
     /** Lines for developer mode's event log ([CastLogLines]): states and packages, never viewing data. */
     private val event: (String) -> Unit = {},
+    /** What the phone says about the route to the TV and its power state, logged when a connect fails. */
+    private val diagnose: (host: String) -> String? = { null },
     /** Tests replace the session; null runs a real [CastSession], which [setSpeed] can then reach. */
     private val runSession: (suspend (CastConnection, (CastReport) -> Unit) -> CastEnd)? = null,
 ) {
@@ -255,6 +257,7 @@ class CastWatcher(
             val epoch = network.value
             val started = clock()
             event(CastLogLines.connecting())
+            var wasReady = false
             val end = try {
                 val connection = connector.connect(host)
                 liveConnection = connection
@@ -263,6 +266,7 @@ class CastWatcher(
                     fun markReady() {
                         if (!reported) {
                             reported = true
+                            wasReady = true
                             val elapsed = clock() - started
                             onReady(elapsed)
                             event(CastLogLines.ready(elapsed))
@@ -307,6 +311,7 @@ class CastWatcher(
                 failures = count,
                 untrusted = end is CastEnd.Untrusted,
             )
+            if (!wasReady && end is CastEnd.Closed) diagnose(host)?.let { event(CastLogLines.connectFailed(it)) }
             log("cast ended: $end, next try in ${hold / 1000} s")
             event(CastLogLines.ended(end, hold))
         }

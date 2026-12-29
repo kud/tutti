@@ -1,5 +1,6 @@
 package io.kud.tutti.platform.net
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -8,13 +9,17 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.RouteInfo
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
 import io.kud.tutti.protocol.net.BlockedNetworks
 import io.kud.tutti.protocol.net.IpPrefix
+import io.kud.tutti.protocol.net.LanFacts
 import io.kud.tutti.protocol.net.LanLink
 import io.kud.tutti.protocol.net.LanReach
+import io.kud.tutti.protocol.net.LinkShape
+import io.kud.tutti.protocol.net.LinkShapes
 import io.kud.tutti.protocol.net.NetErrors
 import io.kud.tutti.protocol.net.NetKind
 import io.kud.tutti.protocol.net.NetView
@@ -49,6 +54,8 @@ object LanRoute {
     /** Which of them the system blocks for this app; guarded by [link]. */
     private val blockedNetworks = BlockedNetworks()
     private val mutableBlocked = MutableStateFlow(false)
+    /** What each LAN network's LinkProperties last carried, for the log; guarded by [link]. */
+    private val linkShapes = LinkShapes()
 
     /** True while the system blocks a LAN network for this app (background firewall, data saver). */
     val blocked: StateFlow<Boolean> = mutableBlocked.asStateFlow()
@@ -86,7 +93,12 @@ object LanRoute {
 
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 val reach = reachOf(properties)
-                synchronized(link) { follow(link.lanReach(network.networkHandle, reach)) }
+                val shape = shapeOf(properties)
+                val label = viewOf(connectivity.getNetworkCapabilities(network))?.label ?: "network"
+                synchronized(link) {
+                    record(linkShapes.changed(network.networkHandle, label, shape))
+                    follow(link.lanReach(network.networkHandle, reach))
+                }
             }
 
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
@@ -107,6 +119,7 @@ object LanRoute {
                     val step = link.lanLost(network.networkHandle)
                     networks.remove(network.networkHandle)
                     blockedNetworks.lost(network.networkHandle)
+                    linkShapes.lost(network.networkHandle)
                     mutableBlocked.value = blockedNetworks.anyBlocked()
                     follow(step)
                 }
@@ -169,6 +182,28 @@ object LanRoute {
         val route = link.route(host)
         record(route.log)
         route.handle?.let { networks[it] }
+    }
+
+    /**
+     * What the phone says about itself and the route to [host], for the line a failed connect
+     * carries. Only reads: the route is not chosen again. Each read is caught on its own, so a
+     * refused one costs one "?".
+     */
+    fun facts(context: Context, host: String): LanFacts {
+        val bound = synchronized(link) { link.routeOf(host)?.let { networks[it] } }
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val activity = context.getSystemService(ActivityManager::class.java)
+        return LanFacts(
+            bound = bound != null,
+            activeIsBound = bound?.let { runCatching { connectivity?.activeNetwork == it }.getOrNull() },
+            boundHasWifi = bound?.let {
+                runCatching { connectivity?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }.getOrNull()
+            },
+            deviceIdle = runCatching { power?.isDeviceIdleMode }.getOrNull(),
+            powerSave = runCatching { power?.isPowerSaveMode }.getOrNull(),
+            backgroundRestricted = runCatching { activity?.isBackgroundRestricted }.getOrNull(),
+        )
     }
 
     /**
@@ -262,6 +297,13 @@ object LanRoute {
             .map { IpPrefix(it.destination.address.address, it.destination.prefixLength) }
         return LanReach(subnets, routes)
     }
+
+    /** Compared and counted by [LinkShapes]; the values themselves never reach a log line. */
+    private fun shapeOf(properties: LinkProperties) = LinkShape(
+        properties.interfaceName,
+        properties.linkAddresses.mapTo(HashSet()) { it.toString() },
+        properties.routes.mapTo(HashSet()) { it.toString() },
+    )
 
     private fun viewOf(caps: NetworkCapabilities?): NetView? {
         caps ?: return null
