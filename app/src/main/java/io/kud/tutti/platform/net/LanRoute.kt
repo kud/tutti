@@ -15,6 +15,8 @@ import io.kud.tutti.protocol.net.BlockedNetworks
 import io.kud.tutti.protocol.net.IpPrefix
 import io.kud.tutti.protocol.net.LanLink
 import io.kud.tutti.protocol.net.LanReach
+import io.kud.tutti.protocol.net.LinkShape
+import io.kud.tutti.protocol.net.LinkShapes
 import io.kud.tutti.protocol.net.NetErrors
 import io.kud.tutti.protocol.net.NetKind
 import io.kud.tutti.protocol.net.NetView
@@ -49,6 +51,8 @@ object LanRoute {
     /** Which of them the system blocks for this app; guarded by [link]. */
     private val blockedNetworks = BlockedNetworks()
     private val mutableBlocked = MutableStateFlow(false)
+    /** What each LAN network's LinkProperties last carried, for the log; guarded by [link]. */
+    private val linkShapes = LinkShapes()
 
     /** True while the system blocks a LAN network for this app (background firewall, data saver). */
     val blocked: StateFlow<Boolean> = mutableBlocked.asStateFlow()
@@ -86,7 +90,12 @@ object LanRoute {
 
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 val reach = reachOf(properties)
-                synchronized(link) { follow(link.lanReach(network.networkHandle, reach)) }
+                val shape = shapeOf(properties)
+                val label = viewOf(connectivity.getNetworkCapabilities(network))?.label ?: "network"
+                synchronized(link) {
+                    record(linkShapes.changed(network.networkHandle, label, shape))
+                    follow(link.lanReach(network.networkHandle, reach))
+                }
             }
 
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
@@ -107,6 +116,7 @@ object LanRoute {
                     val step = link.lanLost(network.networkHandle)
                     networks.remove(network.networkHandle)
                     blockedNetworks.lost(network.networkHandle)
+                    linkShapes.lost(network.networkHandle)
                     mutableBlocked.value = blockedNetworks.anyBlocked()
                     follow(step)
                 }
@@ -262,6 +272,13 @@ object LanRoute {
             .map { IpPrefix(it.destination.address.address, it.destination.prefixLength) }
         return LanReach(subnets, routes)
     }
+
+    /** Compared and counted by [LinkShapes]; the values themselves never reach a log line. */
+    private fun shapeOf(properties: LinkProperties) = LinkShape(
+        properties.interfaceName,
+        properties.linkAddresses.mapTo(HashSet()) { it.toString() },
+        properties.routes.mapTo(HashSet()) { it.toString() },
+    )
 
     private fun viewOf(caps: NetworkCapabilities?): NetView? {
         caps ?: return null
