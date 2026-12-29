@@ -91,11 +91,12 @@ fun AppsSheet(
     onHide: ((KnownApp) -> Unit)? = null,
     onSetDestination: ((KnownApp, String?) -> Unit)? = null,
     onTryLink: (suspend (String) -> LinkProbeResult)? = null,
+    onPlayStoreTv: ((query: String) -> Unit)? = null,
 ) {
     TuttiSheet(onDismissRequest = onDismiss) {
         AppsSheetContent(
             state, onLaunch, onLaunched, onAllApps, onPin, Modifier.fillMaxHeight(), recents, inputs, onInput, onPinInput, onHide,
-            onSetDestination, onTryLink,
+            onSetDestination, onTryLink, onPlayStoreTv,
         )
     }
 }
@@ -128,10 +129,12 @@ fun AppsSheetContent(
     onHide: ((KnownApp) -> Unit)? = null,
     onSetDestination: ((KnownApp, String?) -> Unit)? = null,
     onTryLink: (suspend (String) -> LinkProbeResult)? = null,
+    onPlayStoreTv: ((query: String) -> Unit)? = null,
 ) {
     var pinning by remember { mutableStateOf<KnownApp?>(null) }
     // "Opens at…" from the long-press menu: the app whose default destination is being chosen.
     var choosing by remember { mutableStateOf<KnownApp?>(null) }
+    var storeDialog by remember { mutableStateOf(false) }
     // The launch this sheet asked for (its id): the sheet closes once it has gone out.
     var asked by remember { mutableStateOf<Long?>(null) }
     val inFlight = state.launches.pending
@@ -195,28 +198,70 @@ fun AppsSheetContent(
                         )
                         Spacer(Modifier.size(12.dp))
                     }
+                    val scheme = MaterialTheme.colorScheme
+                    val cardShape = RoundedCornerShape(18.dp)
+                    val tvAppsDesc = stringResource(R.string.apps_open_tv_screen)
                     Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(MaterialTheme.colorScheme.secondaryContainer)
-                            .clickable(onClick = onAllApps)
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Icon(
-                            painterResource(R.drawable.ic_tv),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            stringResource(R.string.apps_open_tv_screen),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .clip(cardShape)
+                                .background(scheme.surfaceContainerHigh)
+                                .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.4f), cardShape)
+                                .clickable(onClick = onAllApps)
+                                .semantics { contentDescription = tvAppsDesc }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_tv),
+                                contentDescription = null,
+                                tint = scheme.primary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                stringResource(R.string.apps_open_tv_short),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (onPlayStoreTv != null) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 52.dp)
+                                    .clip(cardShape)
+                                    .background(scheme.surfaceContainerHigh)
+                                    .border(0.5.dp, scheme.outlineVariant.copy(alpha = 0.4f), cardShape)
+                                    .clickable { storeDialog = true }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.ic_download),
+                                    contentDescription = null,
+                                    tint = scheme.primary,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.apps_play_store),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = scheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -289,6 +334,75 @@ fun AppsSheetContent(
             onDismiss = { choosing = null },
         )
     }
+    if (storeDialog && onPlayStoreTv != null) {
+        val context = androidx.compose.ui.platform.LocalContext.current
+        PlayStoreDialog(
+            onOpenOnTv = { query ->
+                storeDialog = false
+                onPlayStoreTv(query)
+            },
+            onOpenOnPhone = { query ->
+                storeDialog = false
+                val market = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(io.kud.tutti.protocol.apps.PlayStoreLinks.phoneMarketUri(query)),
+                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val opened = runCatching { context.startActivity(market) }.isSuccess
+                if (!opened) {
+                    val web = android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(io.kud.tutti.protocol.apps.PlayStoreLinks.phoneWebUrl(query)),
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(web) }
+                }
+            },
+            onDismiss = { storeDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun PlayStoreDialog(
+    onOpenOnTv: (query: String) -> Unit,
+    onOpenOnPhone: (query: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.apps_store_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    stringResource(R.string.apps_store_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text(stringResource(R.string.apps_store_query_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    stringResource(R.string.apps_store_phone_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onOpenOnTv(query) }) {
+                Text(stringResource(R.string.apps_store_open_tv))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onOpenOnPhone(query) }) {
+                Text(stringResource(R.string.apps_store_open_phone))
+            }
+        },
+    )
 }
 
 /**

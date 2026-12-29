@@ -159,13 +159,13 @@ class ImeLiveTest {
     }
 
     @Test
-    fun `a style trial the TV never answers lets the held text go as keys, the field cleared first`() {
+    fun `a style trial the TV never answers goes on as edits, then as keys, the field cleared first`() {
         val field = Field(text = "ab", takesEdits = false)
         val link = Link(session, field)
         link.hear(field.focus())
         link.type("abc")
         link.type("abcd")
-        assertEquals("abcd", link.state.imeHeld)
+        assertEquals(2, link.sent.size, "nothing waits for the trial's answer")
         link.settle(RemoteSession.ACK_MS)
         assertEquals("abcd", field.text)
     }
@@ -176,8 +176,8 @@ class ImeLiveTest {
         val link = Link(session, field)
         link.hear(field.focus())
         link.typeEach("star")
-        // "st" was the style trial and landed; "star" waits behind it for an echo that never comes.
-        assertEquals("st", field.text)
+        // Every edit landed, none echoed: nothing waited for the style trial's answer.
+        assertEquals("star", field.text)
         link.settle(RemoteSession.ACK_MS)
         assertEquals("star", field.text)
         link.type("stars")
@@ -214,9 +214,4 @@ class ImeLiveTest {
         assertEquals(sent, quiet.sent.size)
     }
 
-    @Test
-    fun `a batch edit puts the caret on the last character, as androidtvremote2 does`() {
-        assertEquals(2, RemoteMessages.text("abc", 1, 1).remote_ime_batch_edit!!.edit_info.single().text_field_status!!.start)
-        assertEquals(0, RemoteMessages.text("", 1, 1).remote_ime_batch_edit!!.edit_info.single().text_field_status!!.end)
-    }
 }

@@ -1,17 +1,17 @@
 # Versions verified against upstream git tags where marked (tag): 2026-10-28 (2026-10-20 base set).
 # AGP and the AndroidX/Compose versions are checked against Google Maven metadata; CI settles them.
 [versions]
-agp = "9.5.2"                  # AGP 9.x line; Gradle 9.9.2 wrapper
+agp = "9.5.3"                  # AGP 9.x line; Gradle 9.9.2 wrapper
 kotlin = "2.4.21"              # (tag) v2.4.21
-ksp = "2.3.14"                 # (tag) KSP2, Kotlin-version independent
-hilt = "2.60.1"                # (tag) Hilt's plugin needs AGP 9; the AGP 8 pin at 2.58 went with the AGP 9 upgrade
+ksp = "2.3.16"                 # (tag) KSP2, Kotlin-version independent
+hilt = "2.61"                # (tag) Hilt's plugin needs AGP 9; the AGP 8 pin at 2.58 went with the AGP 9 upgrade
 wire = "7.2.2"                 # (tag) requires Gradle 8.2+
 coroutines = "1.11.0"          # (tag)
 serialization = "1.13.0"       # (tag)
 okhttp = "5.5.1"               # (tag) parent-5.5.1
 bouncycastle = "1.87"
-composeBom = "2026.09.00"
-coreKtx = "1.19.1"
+composeBom = "2026.12.00"
+coreKtx = "1.20.0"
 coreSplashscreen = "1.2.0"     # Google Maven metadata, 2026-10-23
 activityCompose = "1.10.1"
 lifecycle = "2.9.0"

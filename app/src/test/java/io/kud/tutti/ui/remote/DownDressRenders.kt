@@ -70,6 +70,9 @@ class DownDressRenders {
 
     @Test fun connected() = shoot("remote-connected", Fixture.online)
 
+    // The TV alone, no bar: the same floor as with one, the Sound sheet simply absent (2026-12-18).
+    @Test fun connectedNoBar() = shoot("remote-connected-no-bar", Fixture.tvAlone)
+
     // Icons only, the dress where a destination badge overhangs the face with no name beside it:
     // the down fade once clipped it (2026-11-15).
     @Test fun unreachableIcons() = shoot("remote-tv-unreachable-icons", Fixture.unreachable.iconsOnly())
@@ -156,6 +159,13 @@ class DownDressRenders {
             bar = bar,
             volume = 12,
             powered = true,
+        )
+
+        val tvAlone = online.copy(
+            devices = Devices(TvDevice(host = "192.168.1.40")),
+            links = Links(tv = Link.ONLINE, rest = Link.ONLINE, tvShown = TvShown(Link.ONLINE)),
+            bar = TheatreState(),
+            volume = null,
         )
 
         val unreachable = online.copy(

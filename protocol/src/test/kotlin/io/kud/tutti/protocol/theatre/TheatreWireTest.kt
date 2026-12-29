@@ -287,6 +287,63 @@ class TheatreWireTest {
         assertTrue("system.devicename" in line, line)
     }
 
+    @Test
+    fun `verifyFirst refreshes volume before marking connected`() = runTest {
+        val first = FakeConnection()
+        first.answer = { id, feature ->
+            val value = if (feature == TheatreFeature.VOLUME.key) "20" else "on"
+            """{"id":$id,"type":"result","feature":"$feature","value":"$value"}"""
+        }
+        val second = FakeConnection()
+        second.answer = { id, feature ->
+            val value = if (feature == TheatreFeature.VOLUME.key) "35" else "on"
+            """{"id":$id,"type":"result","feature":"$feature","value":"$value"}"""
+        }
+        val queue = ArrayDeque(listOf(first, second))
+        val connector = object : TcpConnector {
+            override suspend fun connect(host: String, port: Int): Connection = queue.removeFirst()
+        }
+        val client = TheatreClient(connector, backgroundScope, clock = { testScheduler.currentTime })
+        client.connect("192.0.2.10", verifyFirst = true, verifyTimeoutMillis = 2_500)
+        assertEquals("20", client.state.value.confirmed[TheatreFeature.VOLUME.key])
+        client.disconnect()
+        // Volume changed on Sony's remote while disconnected: reconnect reads fresh volume before connected=true.
+        client.connect("192.0.2.10", verifyFirst = true, verifyTimeoutMillis = 2_500)
+        assertTrue(client.state.value.connected)
+        assertEquals("35", client.state.value.confirmed[TheatreFeature.VOLUME.key])
+        client.disconnect()
+    }
+
+    @Test
+    fun `verifyFirst fails with BarSilentException and stays disconnected when TCP opens but bar stays silent`() = runTest {
+        val connection = FakeConnection()
+        connection.answer = { _, _ -> null }
+        val client = TheatreClient(FakeConnector(connection), backgroundScope, clock = { testScheduler.currentTime })
+        var silent = false
+        try {
+            client.connect("192.0.2.10", verifyFirst = true, verifyTimeoutMillis = 2_500)
+        } catch (_: BarSilentException) {
+            silent = true
+        }
+        assertTrue(silent, "expected BarSilentException on a deaf bar")
+        assertFalse(client.state.value.connected)
+    }
+
+    @Test
+    fun `verifyFirst throws EOFException and never cancels caller when bar closes before answering`() = runTest {
+        val connection = FakeConnection()
+        connection.closeOnSend = true
+        val client = TheatreClient(FakeConnector(connection), backgroundScope, clock = { testScheduler.currentTime })
+        var eof = false
+        try {
+            client.connect("192.0.2.10", verifyFirst = true, verifyTimeoutMillis = 2_500)
+        } catch (_: java.io.EOFException) {
+            eof = true
+        }
+        assertTrue(eof, "expected EOFException when bar closes socket before answering")
+        assertFalse(client.state.value.connected)
+    }
+
     // endregion
 
     private class FakeConnector(private val connection: FakeConnection) : TcpConnector {
@@ -300,6 +357,7 @@ class TheatreWireTest {
         var answer: (Int, String) -> String? = { _, _ -> null }
         var delimiter = "\n"
         var answerAfterMillis = 0L
+        var closeOnSend = false
         var waiting = 0
         var maxWaiting = 0
 
@@ -308,6 +366,10 @@ class TheatreWireTest {
         override suspend fun send(bytes: ByteArray) {
             val line = bytes.decodeToString().trim()
             sent += line
+            if (closeOnSend) {
+                inbound.close()
+                return
+            }
             val obj = Json.parseToJsonElement(line).jsonObject
             if (obj["type"]!!.jsonPrimitive.content != "get") return
             val reply = answer(obj["id"]!!.jsonPrimitive.content.toInt(), obj["feature"]!!.jsonPrimitive.content) ?: run {

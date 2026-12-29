@@ -15,7 +15,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.StrokeCap
 import io.kud.tutti.ui.common.LocalReducedMotion
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,7 +60,14 @@ private fun Link.isDown() = this == Link.UNREACHABLE || this == Link.NEEDS_PAIRI
  * one device drops ("Bar 9 injoignable").
  */
 @Composable
-fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Modifier, showNow: Boolean = true) {
+fun SystemChip(
+    state: TuttiUiState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showNow: Boolean = true,
+    /** Where the keys go when that isn't simply the TV over the network ([targetWords]): the second line says it. */
+    keysGo: String? = null,
+) {
     val tv = state.devices.tv
     val bar = state.devices.bar
     // The shown link (TvLinkRule): the link as it is. A drop reads "Reconnecting…" at once, with the
@@ -122,7 +131,7 @@ fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Mo
             if (pulse.value > 0f) drawRoundRect(pulseColor.copy(alpha = pulse.value), cornerRadius = CornerRadius(24.dp.toPx()))
         },
     ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             // Ring to dot (and back) is a short fade between shapes; the colour follows on its own.
             Crossfade(
                 dotState,
@@ -135,84 +144,104 @@ fun SystemChip(state: TuttiUiState, onClick: () -> Unit, modifier: Modifier = Mo
             ) { shape ->
                 StatusDot(shape, dot, Modifier.size(12.dp), turning = !reduced)
             }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                if (configured.isEmpty()) {
-                    Text(stringResource(R.string.system_no_device), style = MaterialTheme.typography.titleSmall)
-                } else if (down.size == 1 && configured.size == 2) {
-                    val healthy = configured.first { !it.second.isDown() }
-                    val (name, link) = down.first()
-                    Text("$room · ${healthy.first}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        text = if (link == Link.NEEDS_PAIRING) {
-                            stringResource(R.string.system_needs_pairing, name)
-                        } else {
-                            stringResource(R.string.system_unreachable, name)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                    )
-                } else {
-                    Text(
-                        text = "$room · " + configured.joinToString(" + ") { it.first },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (dotState == DotState.DOWN) {
+            Spacer(Modifier.width(8.dp))
+            // The chip is always two lines tall, whatever it has to say: a silent ghost of both
+            // lines holds the height, so connecting, landing or losing a device never moves the
+            // remote below it. With a device set up both lines are always filled, so the name never
+            // slides between the middle and the top (Erwann, 2026-12-28); only "No device" is centred.
+            Box(contentAlignment = Alignment.CenterStart) {
+                Column(Modifier.alpha(0f).clearAndSetSemantics {}) {
+                    Text(" ", style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(" ", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
+                Column {
+                    if (configured.isEmpty()) {
+                        Text(stringResource(R.string.system_no_device), style = MaterialTheme.typography.titleSmall)
+                    } else if (down.size == 1 && configured.size == 2) {
+                        val healthy = configured.first { !it.second.isDown() }
+                        val (name, link) = down.first()
+                        Text("$room · ${healthy.first}", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            stringResource(R.string.system_nothing_reachable),
+                            text = if (link == Link.NEEDS_PAIRING) {
+                                stringResource(R.string.system_needs_pairing, name)
+                            } else {
+                                stringResource(R.string.system_unreachable, name)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             maxLines = 1,
                         )
-                    } else if (dotState == DotState.CONNECTING) {
-                        // The words carry the state with the ring's shape; the colour only follows.
-                        Text(
-                            stringResource(
-                                if (tv != null && state.links.tvShown.reconnecting) R.string.system_reconnecting_tv else R.string.system_connecting,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    } else if (tvAsleepAlone && tv != null) {
-                        Text(
-                            stringResource(R.string.system_tv_standby, tv.name),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
                     } else {
-                        // What is on screen: the tuner's channel and programme, an input, or the
-                        // app the catalogue knows (daily-state: now playing). Text says it all;
-                        // the app's icon is decoration beside its name. While the now-showing
-                        // card says it ([showNow] off), the chip keeps to one line.
-                        nowShowing(state)?.takeIf { showNow }?.let { now ->
-                            val what = when (now) {
-                                is NowShowing.Channel -> now.text ?: stringResource(R.string.system_tv_channel)
-                                is NowShowing.Input -> now.title
-                                is NowShowing.App -> now.name
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (now is NowShowing.App) {
-                                    AppIcon(
-                                        name = now.name,
-                                        iconPath = state.appIcons[now.packageName],
-                                        packageName = now.packageName,
-                                        size = 14.dp,
-                                        corner = 3.dp,
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                }
+                        Text(
+                            text = "$room · " + configured.joinToString(" + ") { it.first },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (dotState == DotState.DOWN) {
+                            Text(
+                                stringResource(R.string.system_nothing_reachable),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                            )
+                        } else if (dotState == DotState.CONNECTING) {
+                            // The words carry the state with the ring's shape; the colour only follows.
+                            Text(
+                                stringResource(
+                                    if (tv != null && state.links.tvShown.reconnecting) R.string.system_reconnecting_tv else R.string.system_connecting,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        } else if (tvAsleepAlone && tv != null) {
+                            Text(
+                                stringResource(R.string.system_tv_standby, tv.name),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        } else {
+                            // What is on screen: the tuner's channel and programme, an input, or the
+                            // app the catalogue knows (daily-state: now playing). Text says it all;
+                            // the app's icon is decoration beside its name. While the now-showing
+                            // card says it ([showNow] off), or with nothing to name, the line
+                            // stays and says "Connected".
+                            val now = nowShowing(state)?.takeIf { showNow && keysGo == null }
+                            if (now == null) {
                                 Text(
-                                    stringResource(R.string.system_current_app, what),
+                                    keysGo ?: stringResource(R.string.system_connected),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                            } else {
+                                val what = when (now) {
+                                    is NowShowing.Channel -> now.text ?: stringResource(R.string.system_tv_channel)
+                                    is NowShowing.Input -> now.title
+                                    is NowShowing.App -> now.name
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (now is NowShowing.App) {
+                                        AppIcon(
+                                            name = now.name,
+                                            iconPath = state.appIcons[now.packageName],
+                                            packageName = now.packageName,
+                                            size = 14.dp,
+                                            corner = 3.dp,
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                    }
+                                    Text(
+                                        stringResource(R.string.system_current_app, what),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

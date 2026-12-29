@@ -11,7 +11,14 @@ package io.kud.tutti.protocol.cast
 object CastLogLines {
     fun connecting(): String = "connecting"
 
+    fun verified(): String = "device auth verified"
+
     fun ready(millis: Long): String = "session ready in $millis ms"
+
+    /** A session that never got ready, with what the phone says ([io.kud.tutti.protocol.net.LanFacts]). */
+    fun connectFailed(facts: String): String = "connect failed, lan: $facts"
+
+    fun receiverApps(summary: String): String = "receiver apps: $summary"
 
     fun ended(end: CastEnd, retryMillis: Long): String = "session ended (${endClass(end)}), next try in ${retryMillis / 1000} s"
 

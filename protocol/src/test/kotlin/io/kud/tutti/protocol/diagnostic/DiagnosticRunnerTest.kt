@@ -423,4 +423,126 @@ class DiagnosticRunnerTest {
         JsonShape.of(Json.parseToJsonElement("""{"name":"Invented Lounge"}"""), sensitive)
         assertEquals(setOf("Invented Lounge"), sensitive)
     }
+
+    @Test
+    fun `expected sony rest quirks are skipped instead of failing`() = runTest {
+        var settingsSchemaBody: String? = null
+        val rest = object : BraviaTransport {
+            override suspend fun post(path: String, body: String, headers: Map<String, String>): HttpReply {
+                val method = Json.parseToJsonElement(body).jsonObject["method"]!!.jsonPrimitive.content
+                if (method == "getSettingsSchema") settingsSchemaBody = body
+                return when (method) {
+                    "getMethodTypes" -> ok(
+                        """[["getPowerStatus","[]","[]","1.0"],["getSoundSettings","[]","[]","1.1"],["getVolumeInformation","[]","[]","1.0"],["getPlayingContentInfo","[]","[]","1.0"],["getSettingsSchema","[]","[]","1.0"]]""",
+                    )
+                    "getSoundSettings" -> ok("""[[{"target":"outputTerminal","currentValue":"audioSystem"}]]""")
+                    "getVolumeInformation" -> HttpReply(200, """{"error":[500,"Internal Server Error"],"id":1}""")
+                    "getPlayingContentInfo" -> HttpReply(200, """{"error":[7,"Illegal State"],"id":1}""")
+                    "getSettingsSchema" -> HttpReply(200, """{"error":[3,"Illegal Argument"],"id":1}""")
+                    else -> livingRoomTv(method)
+                }
+            }
+
+            override val scheme: String get() = "https"
+        }
+        val runner = DiagnosticRunner(targets(bar = null), rest, RefusingTls, FakeTcp(null), { client }, null, "unavailable")
+        runner.run()
+        val steps = runner.steps.value
+        assertEquals(StepStatus.SKIPPED, steps.of("rest.volume").status)
+        assertEquals("external_audio_system", steps.of("rest.volume").errorClass)
+        assertEquals(StepStatus.SKIPPED, steps.of("rest.playing").status)
+        assertEquals("app_in_front", steps.of("rest.playing").errorClass)
+        assertEquals(StepStatus.SKIPPED, steps.of("rest.settings_schema").status)
+        assertEquals("pro_only", steps.of("rest.settings_schema").errorClass)
+        assertTrue(settingsSchemaBody.orEmpty().contains("\"params\":[{}]"), settingsSchemaBody.toString())
+    }
+
+    @Test
+    fun `cast plane verifies device auth and reports safe app and media presence without titles or urls`() = runTest {
+        val fakeCast = object : io.kud.tutti.protocol.cast.CastConnector {
+            override suspend fun connect(host: String, port: Int): io.kud.tutti.protocol.cast.CastConnection {
+                val inbox = Channel<ByteArray>(Channel.UNLIMITED)
+                val decoder = io.kud.tutti.protocol.cast.CastFrameDecoder()
+                return object : io.kud.tutti.protocol.cast.CastConnection {
+                    override val peerCertificate: X509Certificate = io.kud.tutti.protocol.cast.CastFixtures.tls
+                    override val incoming: Flow<ByteArray> = inbox.consumeAsFlow()
+
+                    override suspend fun send(bytes: ByteArray) {
+                        for (msg in decoder.feed(bytes)) {
+                            when (msg.namespace) {
+                                io.kud.tutti.protocol.cast.CastDeviceAuth.NAMESPACE -> {
+                                    inbox.send(
+                                        io.kud.tutti.protocol.cast.CastFraming.encode(
+                                            io.kud.tutti.protocol.cast.CastFraming.binary(
+                                                io.kud.tutti.protocol.cast.CastSession.RECEIVER,
+                                                io.kud.tutti.protocol.cast.CastSession.SENDER,
+                                                io.kud.tutti.protocol.cast.CastDeviceAuth.NAMESPACE,
+                                                io.kud.tutti.protocol.cast.CastFixtures.reply(),
+                                            ),
+                                        ),
+                                    )
+                                }
+                                io.kud.tutti.protocol.cast.CastNamespaces.RECEIVER -> {
+                                    inbox.send(
+                                        io.kud.tutti.protocol.cast.CastFraming.encode(
+                                            io.kud.tutti.protocol.cast.CastFraming.text(
+                                                io.kud.tutti.protocol.cast.CastSession.RECEIVER,
+                                                io.kud.tutti.protocol.cast.CastSession.SENDER,
+                                                io.kud.tutti.protocol.cast.CastNamespaces.RECEIVER,
+                                                """{"type":"RECEIVER_STATUS","status":{"applications":[{"appId":"APP1","displayName":"Secret App","transportId":"t-1","namespaces":[{"name":"${io.kud.tutti.protocol.cast.CastNamespaces.MEDIA}"}]}]}}""",
+                                            ),
+                                        ),
+                                    )
+                                }
+                                io.kud.tutti.protocol.cast.CastNamespaces.MEDIA -> {
+                                    inbox.send(
+                                        io.kud.tutti.protocol.cast.CastFraming.encode(
+                                            io.kud.tutti.protocol.cast.CastFraming.text(
+                                                "t-1",
+                                                io.kud.tutti.protocol.cast.CastSession.SENDER,
+                                                io.kud.tutti.protocol.cast.CastNamespaces.MEDIA,
+                                                """{"type":"MEDIA_STATUS","requestId":2,"status":[{"mediaSessionId":1,"playerState":"PLAYING","currentTime":42,"media":{"duration":1800,"metadata":{"metadataType":2,"title":"Secret Episode","artist":"S1:E2","images":[{"url":"https://image.tmdb.org/t/p/w500/secret.jpg"}]}}}]}""",
+                                            ),
+                                        ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    override fun close() {
+                        inbox.close()
+                    }
+                }
+            }
+        }
+        val runner = DiagnosticRunner(
+            targets(bar = null),
+            null,
+            RefusingTls,
+            FakeTcp(null),
+            { null },
+            null,
+            "unavailable",
+            cast = fakeCast,
+            wallClock = { io.kud.tutti.protocol.cast.CastFixtures.NOW },
+            castRoots = listOf(io.kud.tutti.protocol.cast.CastFixtures.root),
+            castNonce = { io.kud.tutti.protocol.cast.CastFixtures.nonce() },
+        )
+        runner.run()
+        val steps = runner.steps.value
+        assertEquals(StepStatus.OK, steps.of(DiagnosticSteps.CAST_TLS).status)
+        assertEquals(StepStatus.OK, steps.of(DiagnosticSteps.CAST_AUTH).status)
+        val status = steps.of(DiagnosticSteps.CAST_STATUS)
+        assertEquals(StepStatus.OK, status.status, status.toString())
+        assertTrue(status.facts.contains("apps" to "APP1(media)"), status.facts.toString())
+        assertTrue(status.facts.contains("media app" to "APP1"), status.facts.toString())
+        assertTrue(status.facts.contains("player state" to "PLAYING"), status.facts.toString())
+        assertTrue(status.facts.contains("has title" to "yes"), status.facts.toString())
+        assertTrue(status.facts.contains("first image allowed" to "yes"), status.facts.toString())
+        val report = DiagnosticReport.render(emptyList(), steps, runner.sensitive)
+        assertFalse("Secret Episode" in report, report)
+        assertFalse("Secret App" in report, report)
+        assertFalse("secret.jpg" in report, report)
+    }
 }

@@ -112,6 +112,12 @@ object BraviaParsers {
     /** `system.getWolMode`: `[{"enabled": true}]`. */
     fun wolMode(result: JsonArray): Boolean? = result.firstObject()?.bool("enabled")
 
+    /** `system.getLEDIndicatorStatus`: `[{"mode": "Auto brightness adjust", "status": "true"}]`. */
+    fun ledIndicatorStatus(result: JsonArray): LedIndicatorStatus? = result.firstObject()?.let { obj ->
+        val mode = obj.string("mode")?.takeIf(String::isNotBlank) ?: return@let null
+        LedIndicatorStatus(mode = mode, status = obj.string("status"))
+    }
+
     /**
      * `videoScreen.getSceneSetting`: `[{currentValue, candidate: [{value}]}]`, as a [TvSetting]
      * under [TvSetting.SCENE_TARGET]. Null when the current input offers no scene (empty candidates).

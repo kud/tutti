@@ -25,4 +25,23 @@ class PowerSleepTest {
         val choices = powerChoices(hasTv = true, tvPowered = true, hasBar = false, barPowered = null, powered = true)
         assertEquals(listOf(PowerChoice(io.kud.tutti.controller.PowerTarget.TV, on = false)), choices)
     }
+
+    @Test
+    fun powerIconRestMatchesStandardPowerArc() {
+        val rest = powerArcSpec(on = true, morph = 0f)
+        assertEquals(-45f, rest.startAngle, 0.001f)
+        assertEquals(270f, rest.sweepAngle, 0.001f)
+        assertEquals(12f, rest.centerY, 0.001f)
+        assertEquals(8f, rest.radius, 0.001f)
+    }
+
+    @Test
+    fun powerIconMorphsSymmetricallyForWakeAndSleep() {
+        val wake = powerArcSpec(on = true, morph = 1f)
+        val sleep = powerArcSpec(on = false, morph = 1f)
+        // Both smile and resting mouth stay centred around 90 degrees (bottom of the icon).
+        assertEquals(90f, wake.startAngle + wake.sweepAngle / 2f, 0.001f)
+        assertEquals(90f, sleep.startAngle + sleep.sweepAngle / 2f, 0.001f)
+        assertEquals(true, wake.sweepAngle > sleep.sweepAngle)
+    }
 }

@@ -25,9 +25,6 @@ import kotlin.math.min
  * All values are dp. [available] is the height between the scene pills (or the header) and the
  * round-key row; [padWidth] is the pad's own width, the rail and its gap already taken off.
  */
-/** The pointing pad's click row and its gap, in dp, added to the pad's height ([PointerPad]). */
-internal const val POINTER_CLICK_ROW = 56f
-
 internal data class PadPlacement(
     /** The room above the pad, between the pills and the pad's top: the card centres in it. */
     val cardRoom: Float,
@@ -43,8 +40,8 @@ internal enum class CardSize { FULL, LINE, HIDDEN }
 
 internal fun placePad(available: Float, padWidth: Float, size: PadSize, fontScale: Float = 1f, pointer: Boolean = false): PadPlacement {
     val room = max(0f, available - PAD_MIN_ABOVE - PAD_BELOW)
-    // The pointing pad carries its click row under the surface: it gets that height on top, the card gives way.
-    val height = min(room, padWidth * padRatio(size) + if (pointer) POINTER_CLICK_ROW else 0f)
+    // Same height in classic and Bluetooth pointer modes so the pad, rail and card never jump on switch.
+    val height = min(room, padWidth * padRatio(size))
     val below = min(PAD_BELOW, max(0f, available - height))
     val cardRoom = max(0f, available - height - below)
     return PadPlacement(cardRoom = cardRoom, card = cardFor(cardRoom, fontScale), height = height, below = below)
@@ -178,3 +175,15 @@ internal fun padEdgeExclusion(width: Float, height: Float, edgeOnRight: Boolean,
 /** The back-gesture band: wide enough to cover the system's edge zone past the 16 dp margin, and under the 200 dp budget. */
 internal const val PAD_EXCLUSION_STRIP = 32f
 internal const val PAD_EXCLUSION_TALL = 180f
+
+/**
+ * True when the remote should switch to its two-column landscape layout (phone held sideways):
+ * wide enough for two comfortable halves and too short vertically to stack top bar, scenes,
+ * pad/rail, dock and the Sound sheet peek without crushing the pad.
+ */
+internal fun isLandscapeRemote(widthDp: Float, heightDp: Float): Boolean =
+    widthDp > heightDp && heightDp < LANDSCAPE_MAX_HEIGHT_DP && widthDp >= LANDSCAPE_MIN_WIDTH_DP
+
+internal const val LANDSCAPE_MAX_HEIGHT_DP = 520f
+internal const val LANDSCAPE_MIN_WIDTH_DP = 560f
+

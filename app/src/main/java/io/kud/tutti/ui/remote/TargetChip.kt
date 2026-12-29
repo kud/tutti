@@ -1,6 +1,6 @@
 package io.kud.tutti.ui.remote
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -56,9 +55,10 @@ internal fun linkWords(link: RemoteLink): String = stringResource(
 )
 
 /**
- * Where the remote's keys go (2026-10-25): the target's glyph and its name in words, a quiet
- * outlined chip beside the system chip. A tap opens [TargetSheet]. Shown only when there is a
- * choice ([targetChipShown]); the caller doesn't place it otherwise.
+ * Where the remote's keys go (2026-10-25): the target's glyph on a quiet outlined 48 dp key beside
+ * the system chip, whose second line says its name ([targetWords]). One size whatever the target,
+ * so changing it never resizes the chip (Erwann, 2026-12-28). A tap opens [TargetSheet]. Shown only
+ * when there is a choice ([targetChipShown]); the caller doesn't place it otherwise.
  *
  * TalkBack hears the chip as "Remote controls Laptop" and, once per real change, "Controlling
  * Laptop" ([targetAnnounced]): a target must hold [TARGET_SETTLE_MS] before it is said, so a blip
@@ -88,8 +88,7 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .widthIn(max = 160.dp)
+            .size(48.dp)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
@@ -99,18 +98,9 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
                 }
             },
     ) {
-        Row(
-            Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(painterResource(current.kind.glyph()), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
-            Text(
-                current.name,
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Box(contentAlignment = Alignment.Center) {
+            val icon = if (current.bluetoothMode) R.drawable.ic_bluetooth else current.kind.glyph()
+            Icon(painterResource(icon), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -121,7 +111,13 @@ fun TargetChip(current: TargetRow, onOpen: () -> Unit, modifier: Modifier = Modi
  * by colour alone. TalkBack reads each as a radio button. A tap points the remote and closes.
  */
 @Composable
-fun TargetSheet(rows: List<TargetRow>, onPick: (TargetRow) -> Unit, onDismiss: () -> Unit, onShowOnTv: (TargetRow) -> Unit = {}) {
+fun TargetSheet(
+    rows: List<TargetRow>,
+    onPick: (TargetRow) -> Unit,
+    onDismiss: () -> Unit,
+    onShowOnTv: (TargetRow) -> Unit = {},
+    onDisconnect: (TargetRow) -> Unit = {},
+) {
     TuttiSheet(onDismissRequest = onDismiss) {
         Text(
             stringResource(R.string.target_sheet_title),
@@ -131,14 +127,30 @@ fun TargetSheet(rows: List<TargetRow>, onPick: (TargetRow) -> Unit, onDismiss: (
                 .semantics { heading() },
         )
         Column(Modifier.padding(bottom = 16.dp)) {
-            for (row in rows) TargetSheetRow(row, onShowOnTv = { onShowOnTv(row) }) { onPick(row) }
+            for (row in rows) {
+                TargetSheetRow(
+                    row = row,
+                    onShowOnTv = { onShowOnTv(row) },
+                    onDisconnect = { onDisconnect(row) },
+                ) { onPick(row) }
+            }
         }
     }
 }
 
 @Composable
-private fun TargetSheetRow(row: TargetRow, onShowOnTv: () -> Unit = {}, onClick: () -> Unit) {
-    val words = linkWords(row.link)
+private fun TargetSheetRow(
+    row: TargetRow,
+    onShowOnTv: () -> Unit = {},
+    onDisconnect: () -> Unit = {},
+    onClick: () -> Unit,
+) {
+    val words = when {
+        row.connecting -> stringResource(R.string.target_link_connecting)
+        row.bluetoothMode && row.link == RemoteLink.NONE -> stringResource(R.string.target_tv_bluetooth_idle)
+        else -> linkWords(row.link)
+    }
+    val icon = if (row.bluetoothMode) R.drawable.ic_bluetooth else row.kind.glyph()
     Row(
         Modifier
             .fillMaxWidth()
@@ -147,11 +159,16 @@ private fun TargetSheetRow(row: TargetRow, onShowOnTv: () -> Unit = {}, onClick:
             .padding(horizontal = 24.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(row.kind.glyph()), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(words, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (row.link == RemoteLink.BLUETOOTH || row.connecting) {
+            androidx.compose.material3.TextButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.target_disconnect), maxLines = 1)
+            }
         }
         // One gesture for "the Mac on the TV": wake, switch input, target it (item 10).
         if (row.showOnTv) {
@@ -168,24 +185,19 @@ private fun TargetSheetRow(row: TargetRow, onShowOnTv: () -> Unit = {}, onClick:
 }
 
 /**
- * The quiet link indicator (2026-10-25): glyph and the word "Bluetooth", only while keys go
- * over Bluetooth ([linkIndicatorShown]). Not a button and not a status colour; TalkBack reads
- * "Keys go over Bluetooth".
+ * The system chip's second line when the keys don't simply go to the TV over the network: the
+ * computer by name with its link ("Laptop · Bluetooth", "Laptop · Not connected"), or "Over
+ * Bluetooth" for the TV itself.
+ * Null in the normal case. These words stood beside the chip until 2026-12-28, where each of them
+ * changed the chip's width.
  */
 @Composable
-fun LinkIndicator(link: RemoteLink, modifier: Modifier = Modifier) {
-    if (!linkIndicatorShown(link)) return
-    val said = stringResource(R.string.link_indicator_bluetooth)
-    Row(
-        modifier.clearAndSetSemantics { contentDescription = said },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(painterResource(R.drawable.ic_bluetooth), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(
-            stringResource(R.string.link_bluetooth),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+internal fun targetWords(current: TargetRow?, link: RemoteLink): String? {
+    val bluetooth = linkIndicatorShown(link)
+    return when {
+        current?.kind == TargetKind.COMPUTER && bluetooth -> stringResource(R.string.target_line_bluetooth, current.name)
+        current?.kind == TargetKind.COMPUTER -> "${current.name} · ${linkWords(link)}"
+        bluetooth -> stringResource(R.string.target_link_bluetooth)
+        else -> null
     }
 }

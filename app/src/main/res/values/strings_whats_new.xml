@@ -79,4 +79,25 @@
     <string name="whats_new_0_3_1_wifi_detail">When Wi-Fi falters for a moment, tutti stays on it rather than trying the TV over mobile data and dropping the link.</string>
     <string name="whats_new_0_3_1_inputs">An icon for every input</string>
     <string name="whats_new_0_3_1_inputs_detail">The inputs sheet shows each input with its icon.</string>
+
+    <!-- 0.3.5 -->
+    <string name="whats_new_0_3_5_headline">Smoother TV typing with instant Keyboard ↔ Pad switching, exact-time switch-off, smarter soundbar fallback, and Cast &amp; Bluetooth fixes.</string>
+    <string name="whats_new_0_3_5_ime_pad">Keyboard ↔ Pad switching</string>
+    <string name="whats_new_0_3_5_ime_pad_detail">Jump from the keyboard straight to the D-pad with a thumb-zone Pad button, and hop back to typing in one tap from the return banner.</string>
+    <string name="whats_new_0_3_5_time_picker">Exact-time switch-off</string>
+    <string name="whats_new_0_3_5_time_picker_detail">Schedule the TV and soundbar to switch off at an exact time of day with a themed time picker.</string>
+    <string name="whats_new_0_3_5_bluetooth">TV Bluetooth control</string>
+    <string name="whats_new_0_3_5_bluetooth_detail">Switch TV Bluetooth on or off and disconnect paired devices directly from tutti.</string>
+    <string name="whats_new_0_3_5_menu">Streamlined overflow menu</string>
+    <string name="whats_new_0_3_5_menu_detail">Cleaner layout with Gestures above Settings and Settings anchored at the bottom.</string>
+    <string name="whats_new_0_3_5_bar">Smarter soundbar detection</string>
+    <string name="whats_new_0_3_5_bar_detail">tutti checks that the soundbar genuinely responds before marking it online and falls back seamlessly to TV CEC volume when it is offline.</string>
+    <string name="whats_new_0_3_5_hid">Steadier Bluetooth pad</string>
+    <string name="whats_new_0_3_5_hid_detail">Keeps the pad height fixed and hardens HID reconnection when controlling a computer on screen.</string>
+    <string name="whats_new_0_3_5_typing">Typing on the TV</string>
+    <string name="whats_new_0_3_5_typing_detail">Stops TV echo loops and field re-announcements from fighting phone typing, and remembers each TV’s learnt IME style across sessions.</string>
+    <string name="whats_new_0_3_5_cec_cap">Volume cap over TV CEC</string>
+    <string name="whats_new_0_3_5_cec_cap_detail">Blocks TV CEC volume up while a volume cap is active, not only on the soundbar.</string>
+    <string name="whats_new_0_3_5_cast">Cast metadata, artwork and icons</string>
+    <string name="whats_new_0_3_5_cast_detail">Stabilises Nuvio and Cast playback metadata and Cinemeta posters, fixes DIAL app icon reads, removes false Cast-ready states and spurious REST errors.</string>
 </resources>

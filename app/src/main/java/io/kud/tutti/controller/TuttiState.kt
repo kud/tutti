@@ -109,6 +109,14 @@ data class TvSettingsState(
     val powerSavingSupported: Boolean = false,
     /** Wake-on-LAN (getWolMode); null when the TV does not list it. */
     val wol: Boolean? = null,
+    /** Illumination LED mode (system.getLEDIndicatorStatus); null when unknown or not listed. */
+    val ledIndicator: String? = null,
+    /** getLEDIndicatorStatus or setLEDIndicatorStatus listed. */
+    val ledIndicatorSupported: Boolean = false,
+    /** system.requestReboot listed. */
+    val rebootSupported: Boolean = false,
+    /** appControl.terminateApps listed. */
+    val terminateAppsSupported: Boolean = false,
     /** Scene select for the current input (videoScreen.getSceneSetting); null when not offered. */
     val scene: TvSetting? = null,
     /**
@@ -194,8 +202,8 @@ sealed interface TuttiEvent {
     /** The last scene was undone: [failedSteps] of its restoring steps did not apply. */
     data class SceneUndone(val sceneName: String?, val failedSteps: Int, val detail: String? = null) : TuttiEvent
 
-    /** Volume hit 0, 100 or the active scene's cap: soft bump. */
-    data object VolumeLimit : TuttiEvent
+    /** Volume hit 0, 100, the guard, or a cap (with [cecCapBlocked] when CEC volume up was blocked). */
+    data class VolumeLimit(val cecCapBlocked: Boolean = false) : TuttiEvent
 
     /** [detail] is the redacted technical detail, for "Copy details". */
     /** [keyRefused]: the TV refused IP control's key (401/403), so the words say so. */

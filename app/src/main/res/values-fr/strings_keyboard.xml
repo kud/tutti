@@ -6,6 +6,7 @@
     <string name="keyboard_dictation_unavailable">Dictée indisponible sur ce téléphone</string>
     <string name="keyboard_live">En direct sur la TV</string>
     <string name="keyboard_waiting">Aucun champ de texte sur la TV</string>
+    <string name="keyboard_by_keys">Saisie touche par touche</string>
     <string name="keyboard_waiting_hint">Tapez, ou choisissez un champ sur la TV</string>
     <string name="keyboard_sent_closed">Envoyé · la TV a fermé le champ</string>
     <string name="keyboard_closed">La TV a fermé le champ</string>
@@ -17,4 +18,8 @@
     <string name="keyboard_undo">Annuler</string>
     <string name="keyboard_unreachable">%1$s injoignable</string>
     <string name="keyboard_volume">Volume %1$d</string>
+    <string name="keyboard_pad">Pad</string>
+    <string name="keyboard_tv_back">Retour TV</string>
+    <string name="keyboard_input_placeholder">Tapez pour la TV…</string>
+    <string name="keyboard_open_from_pad">Ouvrir le clavier TV</string>
 </resources>

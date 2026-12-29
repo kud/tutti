@@ -1,0 +1,1 @@
+New in 0.3.4: typing on the TV no longer snaps back on your phone when the TV echoes an edit or re-announces the field. tutti also reaches the TV and the soundbar again on phones with a second, local-only network, such as the Linux terminal on Pixel, by picking the network that actually leads to your living room.

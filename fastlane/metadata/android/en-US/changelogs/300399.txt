@@ -1,0 +1,1 @@
+New in 0.3.3: typing on the TV works like Google TV. tutti's keyboard opens by itself when the TV focuses a field, the first letter is no longer lost, nothing is typed twice, and text goes to the TV as one change half a second after you stop typing. Without a soundbar, the remote keeps the same layout as with one.

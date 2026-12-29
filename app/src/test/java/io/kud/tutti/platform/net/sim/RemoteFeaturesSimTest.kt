@@ -3,6 +3,7 @@ package io.kud.tutti.platform.net.sim
 import io.kud.tutti.platform.net.AndroidTlsConnector
 import io.kud.tutti.protocol.atv.AtvRemote
 import io.kud.tutti.protocol.atv.NamedKeys
+import io.kud.tutti.protocol.atv.V2Key
 import io.kud.tutti.protocol.atv.VoiceFailure
 import io.kud.tutti.protocol.atv.VoiceSession
 import io.kud.tutti.protocol.atv.VoiceState
@@ -89,10 +90,11 @@ class RemoteFeaturesSimTest {
         assertTrue("the TV never took ph", eventually { tv.field == "ph" })
         // Both echoes, the stale "p" included, come back after "ph" was typed.
         Thread.sleep(600)
-        assertEquals("ph", remote.state.value.ime?.text)
-        assertEquals(listOf("p", "ph"), tv.taken.toList())
+        assertEquals("mirror", "ph", remote.state.value.ime?.text)
+        // Typed within the quiet period: one change (AtvRemote.TYPE_QUIET_MS).
+        assertEquals("taken", listOf("ph"), tv.taken.toList())
         assertTrue("refused: ${tv.refused}", tv.refused.isEmpty())
-        assertTrue(remote.state.value.imeEchoes.isEmpty())
+        assertTrue("echoes still awaited: ${remote.state.value.imeEchoes}", remote.state.value.imeEchoes.isEmpty())
     }
 
     @Test
@@ -106,9 +108,45 @@ class RemoteFeaturesSimTest {
         assertTrue("the TV ended on ${tv.field}", eventually { tv.field == "bravia" })
         Thread.sleep(400)
         assertEquals("bravia", remote.state.value.ime?.text)
-        // "br" is the style trial (RemoteSession, ImeStyle): what was typed meanwhile goes as its newest text.
-        assertEquals(listOf("b", "br", "bravia"), tv.taken.toList())
+        // Typed within the quiet period: the burst goes as its last text only (AtvRemote.TYPE_QUIET_MS).
+        assertEquals(listOf("bravia"), tv.taken.toList())
         assertTrue(tv.refused.isEmpty())
+    }
+
+    @Test
+    fun `a burst of typing reaches the TV as one change after the pause`() = runBlocking<Unit> {
+        val remote = connected()
+        tv.focusField("com.example.video")
+        remote.state.await("the field opens") { it.ime != null }
+        val word = "the quick brown fox!"
+        (1..word.length).forEach { remote.type(word.take(it)) }
+        assertTrue("nothing goes while typing", tv.taken.isEmpty())
+        assertTrue("the TV ended on ${tv.field}", eventually { tv.field == word })
+        Thread.sleep(AtvRemote.TYPE_QUIET_MS + 200)
+        assertEquals(listOf(word), tv.taken.toList())
+    }
+
+    @Test
+    fun `enter sends what is held first, then enter`() = runBlocking<Unit> {
+        val remote = connected()
+        tv.focusField("com.example.video")
+        remote.state.await("the field opens") { it.ime != null }
+        remote.type("a")
+        remote.type("ab")
+        assertTrue(remote.sendKey(V2Key.ENTER))
+        assertTrue("enter never came", eventually { tv.order.any { it == "key:${V2Key.ENTER}" } })
+        assertEquals(listOf("edit:ab", "key:${V2Key.ENTER}"), tv.order.toList())
+    }
+
+    @Test
+    fun `a new field while text is held sends it first, to the field it was typed for`() = runBlocking<Unit> {
+        val remote = connected()
+        tv.focusField("com.example.video")
+        remote.state.await("the field opens") { it.ime != null }
+        remote.type("dune")
+        tv.focusField("com.example.video", label = "Title")
+        // Sent before tutti switched: the old field's counters. Whether the TV still takes it is the TV's call.
+        assertTrue("the held text was dropped", eventually { "dune" in tv.taken || "dune" in tv.refused })
     }
 
     @Test

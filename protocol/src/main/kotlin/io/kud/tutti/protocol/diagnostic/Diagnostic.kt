@@ -7,6 +7,7 @@ enum class Plane(val label: String) {
     DISCOVERY("discovery"),
     REST("bravia rest"),
     REMOTE("android tv remote v2"),
+    CAST("google cast 8009"),
     BAR("soundbar tcp 33336"),
     BAR_HTTP("soundbar http 54545"),
     CLOUD("sony cloud"),
@@ -39,6 +40,9 @@ object DiagnosticSteps {
     const val REMOTE_PAIRING_PORT = "remote.pairing_port"
     const val REMOTE_TLS = "remote.tls"
     const val REMOTE_SESSION = "remote.session"
+    const val CAST_TLS = "cast.tls"
+    const val CAST_AUTH = "cast.auth"
+    const val CAST_STATUS = "cast.status"
     const val BAR_CONNECT = "bar.connect"
     const val BAR_FEATURES = "bar.features"
     const val BAR_VOICE_ZOOM = "bar.voicezoom"
@@ -51,8 +55,9 @@ object DiagnosticSteps {
         RestRead("rest.power_saving", "system", "getPowerSavingMode"),
         RestRead("rest.supported_functions", "system", "getSystemSupportedFunction"),
         RestRead("rest.ircc_codes", "system", "getRemoteControllerInfo", public = setOf("name")),
-        RestRead("rest.volume", "audio", "getVolumeInformation"),
+        // Read sound output before volume: Sony returns RPC 500 on getVolumeInformation while outputTerminal is audioSystem.
         RestRead("rest.sound", "audio", "getSoundSettings", target = true),
+        RestRead("rest.volume", "audio", "getVolumeInformation"),
         RestRead("rest.speaker", "audio", "getSpeakerSettings", target = true),
         RestRead("rest.picture", "video", "getPictureQualitySettings", target = true),
         RestRead("rest.inputs", "avContent", "getCurrentExternalInputsStatus"),
@@ -62,8 +67,8 @@ object DiagnosticSteps {
         RestRead("rest.time", "system", "getCurrentTime"),
         RestRead("rest.wol", "system", "getWolMode"),
         RestRead("rest.scene", "videoScreen", "getSceneSetting"),
-        // Pro-display in Sony's reference: asked only where getMethodTypes lists it, under whichever service.
-        RestRead("rest.settings_schema", "system", "getSettingsSchema", anyService = true),
+        // Pro-display in Sony's reference: expects params `[{}]`, asked only where getMethodTypes lists it.
+        RestRead("rest.settings_schema", "system", "getSettingsSchema", anyService = true, emptyObject = true),
     )
 
     val ALL: List<Pair<String, Plane>> = buildList {
@@ -76,6 +81,9 @@ object DiagnosticSteps {
         add(REMOTE_PAIRING_PORT to Plane.REMOTE)
         add(REMOTE_TLS to Plane.REMOTE)
         add(REMOTE_SESSION to Plane.REMOTE)
+        add(CAST_TLS to Plane.CAST)
+        add(CAST_AUTH to Plane.CAST)
+        add(CAST_STATUS to Plane.CAST)
         add(BAR_CONNECT to Plane.BAR)
         add(BAR_FEATURES to Plane.BAR)
         add(BAR_VOICE_ZOOM to Plane.BAR)
@@ -87,17 +95,18 @@ object DiagnosticSteps {
 }
 
 /**
- * [target]: the method takes `[{"target":""}]` (every setting). [raw]: in developer mode the
- * report also keeps the reply itself, scrubbed, not only its shape (the playing content, whose
- * answer while an app plays is undocumented). [anyService]: the service is not documented for
- * this TV; the read goes to whichever service the discovery lists it under, and only there.
- * [public]: keys that identify nobody in this reply (see [JsonShape.of]).
+ * [target]: the method takes `[{"target":""}]` (every setting). [emptyObject]: the method takes `[{}]`.
+ * [raw]: in developer mode the report also keeps the reply itself, scrubbed, not only its shape
+ * (the playing content, whose answer while an app plays is undocumented). [anyService]: the service
+ * is not documented for this TV; the read goes to whichever service the discovery lists it under,
+ * and only there. [public]: keys that identify nobody in this reply (see [JsonShape.of]).
  */
 data class RestRead(
     val id: String,
     val service: String,
     val method: String,
     val target: Boolean = false,
+    val emptyObject: Boolean = false,
     val raw: Boolean = false,
     val anyService: Boolean = false,
     val public: Set<String> = emptySet(),

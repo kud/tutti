@@ -19,8 +19,9 @@ import io.kud.tutti.protocol.auto.AutoPause.Cause
 import io.kud.tutti.protocol.auto.AutoPause.Decision
 import io.kud.tutti.protocol.cast.CastPlayerState
 import io.kud.tutti.protocol.diagnostic.EventLog
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -74,24 +75,26 @@ class AutoPlayback @Inject constructor(
         step.decision
     }
 
-    private fun act(decision: Decision) {
+    private suspend fun act(decision: Decision) {
         when (decision) {
             is Decision.Pause -> {
                 AppLog.events.record(EventLog.Kind.AUTO, decision.why)
-                controller.key(AutoPause.KEY_PAUSE)
+                controller.sendKeyAwait(AutoPause.KEY_PAUSE)
             }
             is Decision.Resume -> {
                 AppLog.events.record(EventLog.Kind.AUTO, decision.why)
                 val s = controller.state.value
                 // The bar starts low before the TV plays, then climbs back to where it was.
                 val level = s.volume?.takeIf { s.bar.connected }
-                if (level != null) {
-                    controller.scope.launch {
-                        val whole = controller.fadeBarBackTo(level)
+                coroutineScope {
+                    val fade = level?.let { target ->
+                        async { withTimeoutOrNull(FADE_AWAIT_MS) { controller.fadeBarBackTo(target) } == true }
+                    }
+                    controller.sendKeyAwait(AutoPause.KEY_PLAY)
+                    fade?.await()?.let { whole ->
                         AppLog.events.record(EventLog.Kind.AUTO, if (whole) "bar faded back in" else "bar fade stopped: volume moved or bar down")
                     }
                 }
-                controller.key(AutoPause.KEY_PLAY)
             }
             is Decision.Nothing -> AppLog.events.record(EventLog.Kind.AUTO, decision.why)
         }
@@ -134,6 +137,7 @@ class AutoPlayback @Inject constructor(
 
         /** How long a woken process waits for the TV (and the bar) before deciding on what it has. */
         const val LINK_MS = 6_000L
+        private const val FADE_AWAIT_MS = 5_000L
 
         private val json = Json { ignoreUnknownKeys = true }
 

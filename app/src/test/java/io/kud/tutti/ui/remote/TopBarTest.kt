@@ -1,6 +1,8 @@
 package io.kud.tutti.ui.remote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,5 +25,20 @@ class TopBarTest {
     fun theChipIsNeverNarrowerThanTheFoldedBarLeftIt() {
         // The folded bar of dev.81 (scenes and ⋯ beside the chip) left it 180 dp at 360.
         assertTrue(chipWidthDp(360) >= 180)
+    }
+
+    @Test
+    fun powerClockBadgeShowsOnlyWhenTimerRunsAndNotWaking() {
+        assertTrue(powerTimerBadgeShown(timerRunning = true, waking = false))
+        assertFalse(powerTimerBadgeShown(timerRunning = false, waking = false))
+        assertFalse(powerTimerBadgeShown(timerRunning = true, waking = true))
+    }
+
+    @Test
+    fun powerStateDescriptionCombinesPowerAndRunningTimer() {
+        assertNull(powerStateDescription(null, null))
+        assertEquals("On", powerStateDescription("On", null))
+        assertEquals("Off at 23:40", powerStateDescription(null, "Off at 23:40"))
+        assertEquals("On, Off at 23:40", powerStateDescription("On", "Off at 23:40"))
     }
 }

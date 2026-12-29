@@ -1,0 +1,1 @@
+Nouveau en 0.3.5 : passez du clavier au pavé d’un geste grâce au bouton Pavé à portée de pouce et à la bannière de retour, et tapez sur la TV sans boucle d’écho. Programmez une extinction à heure précise, pilotez le Bluetooth de la TV, profitez d’une détection plus fiable de la barre avec limite de volume CEC, ainsi que de pochettes et icônes Cast stabilisées.

@@ -17,15 +17,40 @@ internal fun DeviceVia.remoteLink(): RemoteLink = when (this) {
 }
 
 /** The engine's present devices as the sheet's rows, the current target ticked. */
-internal fun targetRows(state: TargetState, tvInput: String? = null, tvPowered: Boolean? = null, ipControl: Boolean = false): List<TargetRow> = state.present.map { d ->
-    TargetRow(
-        showOnTv = showOnTvOffered(d.kind == DeviceKind.COMPUTER, d.hdmiInput, tvInput, tvPowered, ipControl),
-        id = d.id,
-        name = d.name,
-        kind = if (d.kind == DeviceKind.COMPUTER) TargetKind.COMPUTER else TargetKind.TV,
-        link = d.via.remoteLink(),
-        current = d.id == state.target?.id,
-    )
+internal fun targetRows(state: TargetState, tvInput: String? = null, tvPowered: Boolean? = null, ipControl: Boolean = false): List<TargetRow> = buildList {
+    for (d in state.present) {
+        val isTv = d.kind == DeviceKind.TV
+        val tvBtConnected = isTv && state.hidConnectedTo == d.id
+        val tvUsingBluetooth = isTv && state.tvHasBluetooth && (state.tvBluetoothMode || (!state.tvLanUp && tvBtConnected))
+        add(
+            TargetRow(
+                showOnTv = showOnTvOffered(d.kind == DeviceKind.COMPUTER, d.hdmiInput, tvInput, tvPowered, ipControl),
+                id = d.id,
+                name = d.name,
+                kind = if (d.kind == DeviceKind.COMPUTER) TargetKind.COMPUTER else TargetKind.TV,
+                link = when {
+                    isTv && state.tvHasBluetooth -> if (state.tvLanUp) RemoteLink.LAN else RemoteLink.NONE
+                    isTv && state.tvLanUp -> RemoteLink.LAN
+                    else -> d.via.remoteLink()
+                },
+                current = if (isTv && state.tvHasBluetooth) d.id == state.target?.id && !tvUsingBluetooth else d.id == state.target?.id,
+                connecting = !isTv && d.id == state.hidConnectingTo,
+            ),
+        )
+        if (isTv && state.tvHasBluetooth) {
+            add(
+                TargetRow(
+                    id = io.kud.tutti.controller.TargetController.TV_BLUETOOTH_ROW_ID,
+                    name = d.name,
+                    kind = TargetKind.TV,
+                    link = if (tvBtConnected) RemoteLink.BLUETOOTH else RemoteLink.NONE,
+                    current = d.id == state.target?.id && tvUsingBluetooth,
+                    connecting = state.hidConnectingTo == d.id,
+                    bluetoothMode = true,
+                ),
+            )
+        }
+    }
 }
 
 /** What a remote key does on a computer, for TalkBack beside the unchanged glyph; null for keys with no computer meaning. */

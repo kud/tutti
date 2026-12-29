@@ -1,0 +1,1 @@
+New in 0.3.5: jump between the keyboard and D-pad in one tap with a thumb-zone Pad button and return banner, and type on the TV without echo loops fighting your phone. Schedule an exact-time switch-off, toggle TV Bluetooth from tutti, enjoy smarter soundbar fallback with TV CEC volume caps, plus steadier Cast artwork and icons.

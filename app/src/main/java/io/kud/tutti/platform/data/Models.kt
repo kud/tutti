@@ -41,6 +41,17 @@ enum class PadMode {
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
 /**
+ * The light theme's colours (Erwann, 2026-12-28): the phone's own ([DEFAULT], Material You or the
+ * baseline), the landing page's ivory and ink ([SAND]), or greys only ([MONO]).
+ */
+@Serializable
+enum class LightPalette { DEFAULT, SAND, MONO }
+
+/** The dark theme's colours: the one tutti has always had ([DEFAULT]), or greys only ([MONO]). */
+@Serializable
+enum class DarkPalette { DEFAULT, MONO }
+
+/**
  * How much tutti vibrates. Android's own touch vibration switch and intensity still apply on top.
  * [ESSENTIALS] drops the per-key click and per-step tick, keeping state changes, walls and outcomes.
  */
@@ -59,6 +70,8 @@ data class AppPrefs(
     val sayAgainSeconds: Int = io.kud.tutti.protocol.cast.CastSayAgain.DEFAULT_SECONDS,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val trueBlack: Boolean = false,
+    val lightPalette: LightPalette = LightPalette.DEFAULT,
+    val darkPalette: DarkPalette = DarkPalette.DEFAULT,
     /** Apps left out of the Apps sheet and pickers, by package name. */
     val hiddenApps: Set<String> = emptySet(),
     val padMode: PadMode = PadMode.TOUCHPAD,

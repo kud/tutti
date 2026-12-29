@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -63,6 +64,8 @@ import io.kud.tutti.quick.QuickRuntime
 import io.kud.tutti.quick.QuickScene
 import io.kud.tutti.quick.QuickState
 import io.kud.tutti.quick.overlayRail
+import io.kud.tutti.sleep.SleepTimers
+import io.kud.tutti.ui.remote.PowerTimerBadge
 import io.kud.tutti.quick.lock.keyguardLocked
 import io.kud.tutti.quick.lock.keyguardLockedFlow
 import io.kud.tutti.quick.lock.unlockThen
@@ -307,14 +310,24 @@ private fun Header(state: QuickState, locked: Boolean, onPlayPause: () -> Unit, 
         // Power waits for the unlock: the lock screen is anyone's hand.
         if (!locked) {
             Spacer(Modifier.width(8.dp))
+            val timer by SleepTimers.state.collectAsStateWithLifecycle()
             val powerLabel = stringResource(R.string.quick_action_power)
-            if (state.power) {
-                FilledIconButton(onClick = onPower, enabled = state.connected, modifier = Modifier.size(48.dp)) {
-                    Icon(painterResource(R.drawable.quick_ic_power), contentDescription = powerLabel)
+            Box(contentAlignment = Alignment.Center) {
+                if (state.power) {
+                    FilledIconButton(onClick = onPower, enabled = state.connected, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.quick_ic_power), contentDescription = powerLabel)
+                    }
+                } else {
+                    FilledTonalIconButton(onClick = onPower, enabled = state.connected, modifier = Modifier.size(48.dp)) {
+                        Icon(painterResource(R.drawable.quick_ic_power), contentDescription = powerLabel)
+                    }
                 }
-            } else {
-                FilledTonalIconButton(onClick = onPower, enabled = state.connected, modifier = Modifier.size(48.dp)) {
-                    Icon(painterResource(R.drawable.quick_ic_power), contentDescription = powerLabel)
+                if (timer != null) {
+                    PowerTimerBadge(
+                        cutout = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        size = 20.dp,
+                        modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                    )
                 }
             }
         }

@@ -24,9 +24,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -43,18 +45,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -129,6 +129,12 @@ fun InputView(
     onLeave: () -> Unit,
     onTypingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** Text goes to the TV as key presses (no input session there): the status line says so. */
+    byKeys: Boolean = false,
+    /** Bumped by [io.kud.tutti.protocol.atv.RemoteSession] only on TV-originated field updates. */
+    tvVersion: Int = 0,
+    /** Matches [Hand.padOnRight] from the main remote so the thumb stays on the same side. */
+    padOnRight: Boolean = true,
 ) {
     val haptics = rememberHaptics()
     val resources = LocalResources.current
@@ -151,23 +157,41 @@ fun InputView(
         mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     }
 
-    // Follow the TV when its field changes on its side (autocomplete, another remote); our own
-    // echoes never get here (RemoteSession drops them). Never while the phone keyboard is
-    // composing a word: replacing the text under Gboard's composing region makes it commit the
-    // word again on top, which fed the "pphppph" loop. The next keystroke sends ours instead.
-    LaunchedEffect(field?.text) {
+    // Once the user edits this field on the phone, the phone's text box is the single source of
+    // truth while the phone keyboard is up (or right after a local edit): TV echoes never yank the
+    // cursor, break Gboard composition, or undo spaces/backspaces/autocorrect. Only initial
+    // pre-filled text (before local edits), a genuinely new field, or a TV-side change while the
+    // phone keyboard is dismissed updates the field from the TV.
+    var userEdited by remember { mutableStateOf(false) }
+    var lastLabel by remember { mutableStateOf(field?.label.orEmpty()) }
+    var lastLocalEditMs by remember { mutableStateOf(0L) }
+    var lastTvVersion by remember { mutableIntStateOf(tvVersion) }
+    LaunchedEffect(tvVersion) {
+        if (tvVersion == lastTvVersion) return@LaunchedEffect
+        lastTvVersion = tvVersion
         val current = field ?: return@LaunchedEffect
-        if (current.text != value.text && value.composition == null) {
+        val phoneOwnsField = userEdited &&
+            (imeVisible || android.os.SystemClock.uptimeMillis() - lastLocalEditMs < TV_ECHO_GRACE_MS)
+        if (!phoneOwnsField && current.text != value.text && value.composition == null) {
             value = TextFieldValue(current.text, TextRange(current.selectionEnd.coerceIn(0, current.text.length)))
+            lastLabel = current.label
         }
     }
-    // A new field took over in place: its text, the caret at the end, the keyboard stays up.
+    // A new field took over in place: adopt its text only when it is genuinely a new field
+    // (empty field like Email -> Password, a different field label, or before local edits).
+    // Never yank the field or wipe Undo when a TV live-search re-announces the current field.
     LaunchedEffect(mode.handOvers) {
         if (mode.handOvers == 0) return@LaunchedEffect
         val text = field?.text.orEmpty()
-        value = TextFieldValue(text, TextRange(text.length))
-        undo = null
-        haptics.select()
+        val nextLabel = field?.label.orEmpty()
+        val labelChanged = nextLabel.isNotEmpty() && nextLabel != lastLabel
+        if (text.isEmpty() || !userEdited || labelChanged) {
+            value = TextFieldValue(text, TextRange(text.length))
+            userEdited = false
+            lastLabel = nextLabel
+            if (labelChanged || text.isNotEmpty()) undo = null
+            haptics.select()
+        }
     }
     var lastPhase by remember { mutableStateOf<FieldPhase?>(null) }
     LaunchedEffect(phase) {
@@ -188,12 +212,6 @@ fun InputView(
                 focus.requestFocus()
                 keyboard?.show()
             }
-        }
-    }
-    LaunchedEffect(undo) {
-        if (undo != null) {
-            delay(UNDO_MS)
-            undo = null
         }
     }
     // The rail is gone, so a hardware volume press shows its value for a moment.
@@ -219,23 +237,53 @@ fun InputView(
     }
 
     fun replace(text: String) {
+        userEdited = true
+        lastLocalEditMs = android.os.SystemClock.uptimeMillis()
         value = TextFieldValue(text, TextRange(text.length))
         onText(text)
     }
 
     val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) replace(join(value.text, spoken))
+        if (result.resultCode == Activity.RESULT_OK && !spoken.isNullOrBlank()) {
+            if (value.text.isNotEmpty()) undo = value.text
+            replace(join(value.text, spoken))
+        }
+    }
+
+    fun leaveToRemote() {
+        keyboard?.hide()
+        onLeave()
     }
 
     val label = field?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.keyboard_label_default)
 
     val header: @Composable (Modifier) -> Unit = { m ->
+        val scheme = MaterialTheme.colorScheme
+        val backPress = rememberPressSource(PressStyle.KEY) { haptics.click() }
         Row(m, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onLeave) {
-                Icon(painterResource(R.drawable.ic_back), contentDescription = stringResource(R.string.keyboard_back))
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(scheme.surfaceContainerHigh)
+                    .clickable(
+                        interactionSource = backPress.interaction,
+                        indication = LocalIndication.current,
+                        onClickLabel = stringResource(R.string.keyboard_back),
+                    ) { leaveToRemote() }
+                    .semantics { contentDescription = resources.getString(R.string.keyboard_back) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_back),
+                    contentDescription = null,
+                    tint = scheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 AnimatedContent(
                     targetState = label,
                     transitionSpec = { fadeIn(tween(Motion.SHORT)) togetherWith fadeOut(tween(Motion.SHORT)) },
@@ -243,8 +291,110 @@ fun InputView(
                 ) { text ->
                     Text(text, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                StatusLine(phase, mode.sent, tvName)
+                StatusLine(phase, mode.sent, tvName, byKeys)
             }
+        }
+    }
+
+    @Composable
+    fun SoftActionPill(
+        labelText: String,
+        iconRes: Int,
+        enabled: Boolean,
+        accented: Boolean = false,
+        onClick: () -> Unit,
+    ) {
+        val scheme = MaterialTheme.colorScheme
+        val press = rememberPressSource(PressStyle.ROW) { haptics.click() }
+        val background = when {
+            !enabled -> scheme.surfaceContainerHigh.copy(alpha = 0.55f)
+            accented -> scheme.secondaryContainer
+            else -> scheme.surfaceContainerHigh
+        }
+        val iconTint = when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
+            accented -> scheme.onSecondaryContainer
+            else -> scheme.primary
+        }
+        val textTint = when {
+            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.38f)
+            accented -> scheme.onSecondaryContainer
+            else -> scheme.onSurface
+        }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(background)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = press.interaction,
+                    indication = LocalIndication.current,
+                ) { onClick() }
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                painterResource(iconRes),
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                labelText,
+                style = MaterialTheme.typography.labelLarge,
+                color = textTint,
+                maxLines = 1,
+            )
+        }
+    }
+
+    // Tools sit cleanly OUTSIDE the text card so the input stays uncluttered and Undo stays
+    // persistently available (Erwann, 2026-12-27) without any expiry timer.
+    val toolsRow: @Composable (Modifier) -> Unit = { m ->
+        val canUndo = typable && undo != null
+        Row(
+            m,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SoftActionPill(
+                labelText = stringResource(R.string.keyboard_paste),
+                iconRes = R.drawable.ic_paste,
+                enabled = typable,
+                onClick = {
+                    clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { pasted ->
+                        if (value.text.isNotEmpty()) undo = value.text
+                        replace(join(value.text, pasted))
+                    }
+                },
+            )
+            SoftActionPill(
+                labelText = stringResource(R.string.keyboard_dictate),
+                iconRes = R.drawable.ic_mic,
+                enabled = typable,
+                onClick = {
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    try {
+                        dictate.launch(intent)
+                    } catch (e: ActivityNotFoundException) {
+                        messages?.show(resources.getString(R.string.keyboard_dictation_unavailable), MessageKind.PROBLEM)
+                    }
+                },
+            )
+            SoftActionPill(
+                labelText = stringResource(R.string.keyboard_undo),
+                iconRes = R.drawable.ic_undo,
+                enabled = canUndo,
+                accented = canUndo,
+                onClick = {
+                    val restore = undo ?: return@SoftActionPill
+                    val current = value.text
+                    undo = current.takeIf { it.isNotEmpty() && it != restore }
+                    replace(restore)
+                },
+            )
         }
     }
 
@@ -252,8 +402,12 @@ fun InputView(
         val scheme = MaterialTheme.colorScheme
         val shape = RoundedCornerShape(FIELD_CORNER)
         val outline = when (phase) {
-            FieldPhase.LIVE -> if (focused && imeVisible) Modifier.border(2.dp, scheme.onSurface, shape) else Modifier.border(1.dp, scheme.outline, shape)
-            FieldPhase.WAITING -> Modifier.border(1.dp, scheme.outline, shape)
+            FieldPhase.LIVE -> if (focused && imeVisible) {
+                Modifier.border(1.dp, scheme.primary.copy(alpha = 0.55f), shape)
+            } else {
+                Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape)
+            }
+            FieldPhase.WAITING -> Modifier.border(1.dp, scheme.outlineVariant.copy(alpha = 0.35f), shape)
             FieldPhase.CLOSED -> Modifier
             FieldPhase.UNREACHABLE -> Modifier.drawBehind {
                 val dash = 6.dp.toPx()
@@ -268,112 +422,100 @@ fun InputView(
             }
         }
         val textColor = if (phase == FieldPhase.CLOSED) scheme.onSurface.copy(alpha = 0.6f) else scheme.onSurface
-        BasicTextField(
-            value = value,
-            onValueChange = { next ->
-                // TV fields are single-line: a newline is the IME's Enter, never text.
-                if (next.text.contains('\n')) {
-                    onEnter()
-                    return@BasicTextField
-                }
-                val changed = next.text != value.text
-                value = next
-                if (changed) {
-                    undo = null
-                    onText(next.text)
-                }
-            },
-            enabled = typable,
-            textStyle = MaterialTheme.typography.headlineSmall.copy(color = textColor),
-            cursorBrush = SolidColor(scheme.onSurface),
-            minLines = 1,
-            maxLines = 3,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = { onEnter() }),
-            modifier = m
-                .fillMaxWidth()
-                .focusRequester(focus)
-                // Backspace on an empty phone field changes no text, so nothing would go out; Google
-                // TV's keyboard still deletes on the TV. Send it as the TV's own Delete key.
-                .onPreviewKeyEvent { event ->
-                    val empty = event.key == Key.Backspace && event.type == KeyEventType.KeyDown && value.text.isEmpty() && typable
-                    if (empty) onKey(V2Key.DEL)
-                    empty
-                }
-                .onFocusChanged {
-                    focused = it.isFocused
-                    onTypingChange(it.isFocused)
-                },
-            decorationBox = { inner ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = FIELD_HEIGHT)
-                        .clip(shape)
-                        .background(if (phase == FieldPhase.CLOSED) scheme.surfaceContainer else scheme.surfaceContainerHigh)
-                        .then(outline)
-                        .padding(start = 20.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1f)) {
-                        if (value.text.isEmpty() && phase == FieldPhase.WAITING) {
-                            Text(
-                                stringResource(R.string.keyboard_waiting_hint),
-                                style = MaterialTheme.typography.headlineSmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                        inner()
-                    }
-                    val restore = undo
-                    if (restore != null) {
-                        TextButton(onClick = {
-                            haptics.click()
-                            undo = null
-                            replace(restore)
-                        }) { Text(stringResource(R.string.keyboard_undo)) }
-                    } else if (typable && value.text.isNotEmpty()) {
-                        IconButton(onClick = {
-                            haptics.click()
-                            undo = value.text
-                            replace("")
-                        }) {
-                            Icon(painterResource(R.drawable.ic_close), contentDescription = stringResource(R.string.keyboard_clear))
-                        }
-                    }
-                }
-            },
+        val placeholderText = stringResource(
+            if (phase == FieldPhase.WAITING) R.string.keyboard_waiting_hint else R.string.keyboard_input_placeholder,
         )
-    }
-
-    val chips: @Composable () -> Unit = {
-        // The chips click on down, like every key; their command waits for release.
-        val paste = rememberPressSource(PressStyle.ROW) { haptics.click() }
-        val dictation = rememberPressSource(PressStyle.ROW) { haptics.click() }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AssistChip(
-                enabled = typable,
-                interactionSource = paste.interaction,
-                onClick = {
-                    clipboard.getText()?.text?.takeIf { it.isNotEmpty() }?.let { replace(join(value.text, it)) }
-                },
-                label = { Text(stringResource(R.string.keyboard_paste)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_paste), contentDescription = null, modifier = Modifier.size(18.dp)) },
-            )
-            AssistChip(
-                enabled = typable,
-                interactionSource = dictation.interaction,
-                onClick = {
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    try {
-                        dictate.launch(intent)
-                    } catch (e: ActivityNotFoundException) {
-                        messages?.show(resources.getString(R.string.keyboard_dictation_unavailable), MessageKind.PROBLEM)
+        Box(
+            m
+                .fillMaxWidth()
+                .clip(shape)
+                .background(if (phase == FieldPhase.CLOSED) scheme.surfaceContainer else scheme.surfaceContainerHigh)
+                .then(outline)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+        ) {
+            BasicTextField(
+                value = value,
+                onValueChange = { next ->
+                    // TV fields are single-line: a newline is the IME's Enter, never text.
+                    if (next.text.contains('\n')) {
+                        onEnter()
+                        return@BasicTextField
+                    }
+                    val changed = next.text != value.text
+                    value = next
+                    if (changed) {
+                        userEdited = true
+                        lastLocalEditMs = android.os.SystemClock.uptimeMillis()
+                        onText(next.text)
                     }
                 },
-                label = { Text(stringResource(R.string.keyboard_dictate)) },
-                leadingIcon = { Icon(painterResource(R.drawable.ic_mic), contentDescription = null, modifier = Modifier.size(18.dp)) },
+                enabled = typable,
+                textStyle = MaterialTheme.typography.headlineSmall.copy(color = textColor),
+                cursorBrush = SolidColor(scheme.primary),
+                minLines = 1,
+                maxLines = 2,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = { onEnter() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    // Backspace on an empty phone field changes no text, so nothing would go out; Google
+                    // TV's keyboard still deletes on the TV. Send it as the TV's own Delete key.
+                    .onPreviewKeyEvent { event ->
+                        val empty = event.key == Key.Backspace && event.type == KeyEventType.KeyDown && value.text.isEmpty() && typable
+                        if (empty) onKey(V2Key.DEL)
+                        empty
+                    }
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        onTypingChange(it.isFocused)
+                    },
+                decorationBox = { inner ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = FIELD_INNER_MIN_HEIGHT),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.weight(1f)) {
+                            if (value.text.isEmpty()) {
+                                Text(
+                                    placeholderText,
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = scheme.onSurfaceVariant.copy(alpha = 0.48f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        // Always reserve the 36 dp Clear slot so typing the first character or
+                        // clearing never shifts the text width or card height.
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            if (typable && value.text.isNotEmpty()) {
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(scheme.surfaceContainerHighest)
+                                        .clickable {
+                                            haptics.click()
+                                            undo = value.text
+                                            replace("")
+                                        }
+                                        .semantics { contentDescription = resources.getString(R.string.keyboard_clear) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_close),
+                                        contentDescription = null,
+                                        tint = scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
             )
         }
     }
@@ -384,18 +526,80 @@ fun InputView(
             onClick = onEnter,
             enabled = typable,
             interactionSource = press.interaction,
+            shape = RoundedCornerShape(22.dp),
             modifier = m.height(BAR_HEIGHT),
         ) { Text(stringResource(R.string.keyboard_enter)) }
     }
 
     val arrows: @Composable (Modifier) -> Unit = { m ->
-        Column(m) {
-            ArrowBar(enabled = phase != FieldPhase.CLOSED, onKey = onKey)
+        ArrowBar(enabled = phase != FieldPhase.CLOSED, onKey = onKey, modifier = m)
+    }
+
+    val sideTvBack: @Composable (Modifier) -> Unit = { m ->
+        val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
+        FilledTonalButton(
+            onClick = { onKey(V2Key.BACK) },
+            enabled = phase != FieldPhase.CLOSED,
+            interactionSource = press.interaction,
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = m.fillMaxWidth(),
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(painterResource(R.drawable.ic_tv_back), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    stringResource(R.string.keyboard_tv_back),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    val sideEnter: @Composable (Modifier) -> Unit = { m ->
+        val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
+        Button(
+            onClick = onEnter,
+            enabled = typable,
+            interactionSource = press.interaction,
+            shape = RoundedCornerShape(24.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = m.fillMaxWidth(),
+        ) {
             Text(
-                stringResource(R.string.keyboard_move),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, start = 4.dp),
+                stringResource(R.string.keyboard_enter),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+
+    val tvBackIconButton: @Composable () -> Unit = {
+        val scheme = MaterialTheme.colorScheme
+        val press = rememberPressSource(PressStyle.KEY) { haptics.click() }
+        val enabled = phase != FieldPhase.CLOSED
+        Box(
+            Modifier
+                .size(BAR_HEIGHT)
+                .clip(RoundedCornerShape(22.dp))
+                .background(scheme.surfaceContainerHigh.copy(alpha = if (enabled) 1f else 0.5f))
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = press.interaction,
+                    indication = LocalIndication.current,
+                    onClickLabel = stringResource(R.string.keyboard_tv_back),
+                ) { onKey(V2Key.BACK) }
+                .semantics { contentDescription = resources.getString(R.string.keyboard_tv_back) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_tv_back),
+                contentDescription = null,
+                tint = if (enabled) scheme.onSurface else scheme.onSurfaceVariant.copy(alpha = 0.4f),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -409,6 +613,7 @@ fun InputView(
             },
             enabled = typable,
             interactionSource = press.interaction,
+            shape = RoundedCornerShape(22.dp),
             modifier = m.height(BAR_HEIGHT),
         ) {
             Icon(painterResource(R.drawable.ic_keyboard), contentDescription = null, modifier = Modifier.size(18.dp))
@@ -417,13 +622,12 @@ fun InputView(
         }
     }
 
-    // With the phone keyboard down you are almost always picking a suggestion or a result: a
-    // D-pad, whatever the pad mode says, since that wants discrete steps.
-    val dpad: @Composable (Modifier) -> Unit = { m ->
-        Box(m, contentAlignment = Alignment.Center) {
+    val landscapeDpad: @Composable (Modifier) -> Unit = { m ->
+        BoxWithConstraints(m, contentAlignment = Alignment.Center) {
+            val side = minOf(maxWidth, maxHeight).coerceAtMost(DPAD_MAX_SIZE)
             AnimatedVisibility(
-                visible = !imeVisible && phase != FieldPhase.CLOSED,
-                enter = if (reduced) fadeIn(tween(Motion.SHORT)) else fadeIn(tween(Motion.MEDIUM)) + scaleIn(tween(Motion.MEDIUM, easing = Motion.Emphasized), initialScale = 0.96f),
+                visible = !imeVisible && phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE,
+                enter = if (reduced) fadeIn(tween(Motion.SHORT)) else fadeIn(tween(Motion.SHORT)) + scaleIn(tween(Motion.SHORT, easing = Motion.Emphasized), initialScale = 0.96f),
                 exit = if (reduced) fadeOut(tween(Motion.SHORT)) else fadeOut(tween(Motion.SHORT)) + scaleOut(tween(Motion.SHORT), targetScale = 0.96f),
             ) {
                 Pad(
@@ -435,9 +639,8 @@ fun InputView(
                     onPlayPause = { onKey(V2Key.MEDIA_PLAY_PAUSE) },
                     onVolumeStep = {},
                     onSkip = { onKey(skipKey(it)) },
-                    // Always a D-pad here: no mode switch on it.
                     onModeChange = null,
-                    modifier = Modifier.size(DPAD_SIZE),
+                    modifier = Modifier.size(side),
                 )
             }
         }
@@ -446,22 +649,114 @@ fun InputView(
     Box(modifier.fillMaxSize()) {
         if (!landscape) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                header(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp))
+                header(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp))
                 fieldBox(Modifier)
-                Spacer(Modifier.height(12.dp))
-                chips()
-                // The flexible zone: it takes whatever the phone keyboard leaves, and the D-pad when it's down.
-                dpad(Modifier.weight(1f).fillMaxWidth())
+                Spacer(Modifier.height(10.dp))
+                toolsRow(Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                // Always-visible D-pad + Enter in portrait (Erwann, 2026-12-27): with the phone
+                // keyboard up, the D-pad stays on the same side as the main remote (padOnRight) so
+                // the thumb never juggles left/right, with TV Back + Enter stacked beside it; with
+                // the keyboard down, the full D-pad centres above Keyboard / TV Back / Enter.
                 if (imeVisible) {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.Top) {
-                        arrows(Modifier.weight(1f))
-                        Spacer(Modifier.width(12.dp))
-                        enter(Modifier.width(ENTER_WIDTH))
+                    BoxWithConstraints(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                    ) {
+                        val gap = 12.dp
+                        val railWidth = (maxWidth * 0.30f).coerceIn(108.dp, 132.dp)
+                        val side = minOf((maxWidth - railWidth - gap).coerceAtLeast(0.dp), maxHeight)
+                            .coerceAtMost(DPAD_MAX_SIZE)
+                        val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
+                        if (dpadFits) {
+                            val dpad: @Composable () -> Unit = {
+                                Pad(
+                                    mode = PadMode.DPAD,
+                                    onKey = onKey,
+                                    onSelectHold = onSelectHold,
+                                    onDirectionHold = onDirectionHold,
+                                    onHoldRenew = onHoldRenew,
+                                    onPlayPause = { onKey(V2Key.MEDIA_PLAY_PAUSE) },
+                                    onVolumeStep = {},
+                                    onSkip = { onKey(skipKey(it)) },
+                                    // Always a D-pad here: no mode switch on it.
+                                    onModeChange = null,
+                                    modifier = Modifier.size(side),
+                                )
+                            }
+                            val actions: @Composable (Modifier) -> Unit = { colMod ->
+                                Column(
+                                    colMod.height(side),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    sideTvBack(Modifier.weight(1f))
+                                    sideEnter(Modifier.weight(1.25f))
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(gap),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (padOnRight) {
+                                    actions(Modifier.weight(1f))
+                                    dpad()
+                                } else {
+                                    dpad()
+                                    actions(Modifier.weight(1f))
+                                }
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    arrows(Modifier.weight(1f))
+                                    enter(Modifier.width(ENTER_WIDTH))
+                                }
+                            }
+                        }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        showKeyboard(Modifier.weight(1f))
-                        enter(Modifier.weight(1f))
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                        val barReserved = BAR_HEIGHT + 18.dp
+                        val dpadSpace = (maxHeight - barReserved).coerceAtLeast(0.dp)
+                        val side = minOf(maxWidth, dpadSpace).coerceAtMost(DPAD_MAX_SIZE)
+                        val dpadFits = phase != FieldPhase.CLOSED && side >= DPAD_MIN_SIZE
+                        Column(Modifier.fillMaxSize()) {
+                            Box(
+                                Modifier.weight(1f).fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (dpadFits) {
+                                    Pad(
+                                        mode = PadMode.DPAD,
+                                        onKey = onKey,
+                                        onSelectHold = onSelectHold,
+                                        onDirectionHold = onDirectionHold,
+                                        onHoldRenew = onHoldRenew,
+                                        onPlayPause = { onKey(V2Key.MEDIA_PLAY_PAUSE) },
+                                        onVolumeStep = {},
+                                        onSkip = { onKey(skipKey(it)) },
+                                        onModeChange = null,
+                                        modifier = Modifier.size(side),
+                                    )
+                                }
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                showKeyboard(Modifier.weight(1f))
+                                tvBackIconButton()
+                                enter(Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -469,33 +764,48 @@ fun InputView(
             // Landscape, keyboard up: two bands, so the field never sits under the keyboard.
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    header(Modifier.weight(0.4f))
-                    fieldBox(Modifier.weight(0.6f))
+                    header(Modifier.weight(0.42f))
+                    Spacer(Modifier.width(8.dp))
+                    fieldBox(Modifier.weight(0.58f))
                 }
                 Spacer(Modifier.weight(1f))
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
-                    chips()
-                    Spacer(Modifier.width(16.dp))
-                    arrows(Modifier.weight(1f))
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    toolsRow(Modifier)
                     Spacer(Modifier.width(12.dp))
+                    arrows(Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
                     enter(Modifier.width(ENTER_WIDTH))
                 }
             }
         } else {
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-                LandscapeLeft(Modifier.weight(1f)) {
+            val landscapeControls: @Composable (Modifier) -> Unit = { colMod ->
+                LandscapeLeft(colMod) {
                     header(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp))
                     fieldBox(Modifier)
-                    Spacer(Modifier.height(8.dp))
-                    chips()
+                    Spacer(Modifier.height(10.dp))
+                    toolsRow(Modifier.fillMaxWidth())
                     Spacer(Modifier.weight(1f))
-                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         showKeyboard(Modifier.weight(1f))
+                        tvBackIconButton()
                         enter(Modifier.weight(1f))
                     }
                 }
-                Spacer(Modifier.width(16.dp))
-                dpad(Modifier.weight(1f).fillMaxHeight())
+            }
+            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                if (padOnRight) {
+                    landscapeControls(Modifier.weight(1f))
+                    Spacer(Modifier.width(16.dp))
+                    landscapeDpad(Modifier.weight(1f).fillMaxHeight())
+                } else {
+                    landscapeDpad(Modifier.weight(1f).fillMaxHeight())
+                    Spacer(Modifier.width(16.dp))
+                    landscapeControls(Modifier.weight(1f))
+                }
             }
         }
         AnimatedVisibility(
@@ -520,14 +830,13 @@ private fun LandscapeLeft(modifier: Modifier, content: @Composable ColumnScope.(
  * the press and sends nothing more on release.
  */
 @Composable
-private fun ArrowBar(enabled: Boolean, onKey: (Int) -> Unit) {
+private fun ArrowBar(enabled: Boolean, onKey: (Int) -> Unit, modifier: Modifier = Modifier) {
     val haptics = rememberHaptics()
     Row(
-        Modifier
-            .fillMaxWidth()
+        modifier
             .height(BAR_HEIGHT)
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .clip(RoundedCornerShape(22.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         listOf(
@@ -599,13 +908,14 @@ private class HeldKey {
 
 /** The field's state in a mark and words: a dot, a ring, a check, a slashed ring. Never colour. */
 @Composable
-private fun StatusLine(phase: FieldPhase, sent: Boolean, tvName: String) {
+private fun StatusLine(phase: FieldPhase, sent: Boolean, tvName: String, byKeys: Boolean = false) {
     val color = MaterialTheme.colorScheme.onSurfaceVariant
-    val text = when (phase) {
-        FieldPhase.LIVE -> stringResource(R.string.keyboard_live)
-        FieldPhase.WAITING -> stringResource(R.string.keyboard_waiting)
-        FieldPhase.CLOSED -> stringResource(if (sent) R.string.keyboard_sent_closed else R.string.keyboard_closed)
-        FieldPhase.UNREACHABLE -> stringResource(R.string.keyboard_unreachable, tvName)
+    val text = when {
+        byKeys && (phase == FieldPhase.LIVE || phase == FieldPhase.WAITING) -> stringResource(R.string.keyboard_by_keys)
+        phase == FieldPhase.LIVE -> stringResource(R.string.keyboard_live)
+        phase == FieldPhase.WAITING -> stringResource(R.string.keyboard_waiting)
+        phase == FieldPhase.CLOSED -> stringResource(if (sent) R.string.keyboard_sent_closed else R.string.keyboard_closed)
+        else -> stringResource(R.string.keyboard_unreachable, tvName)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (phase == FieldPhase.CLOSED) {
@@ -642,12 +952,14 @@ private fun StatusLine(phase: FieldPhase, sent: Boolean, tvName: String) {
 private fun join(current: String, addition: String): String =
     if (current.isEmpty() || current.endsWith(' ')) current + addition else "$current $addition"
 
-private val FIELD_HEIGHT = 76.dp
-private val FIELD_CORNER = 16.dp
+private val FIELD_INNER_MIN_HEIGHT = 44.dp
+private val FIELD_CORNER = 24.dp
 private val BAR_HEIGHT = 52.dp
 private val ENTER_WIDTH = 112.dp
-private val DPAD_SIZE = 240.dp
+private val DPAD_MIN_SIZE = 124.dp
+private val DPAD_MAX_SIZE = 360.dp
 private val MARK = 12.dp
 private val VOLUME_TAG_TOP = 72.dp
-private const val UNDO_MS = 4_000L
 private const val VOLUME_TAG_MS = 1_500L
+private const val TV_ECHO_GRACE_MS = 4_000L
+

@@ -17,11 +17,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import io.kud.tutti.ui.common.SegmentedOption
+import io.kud.tutti.ui.common.SegmentedTrack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,12 +81,16 @@ fun TvBluetoothDialog(targets: TargetController, hid: HidLink, onDismiss: () -> 
         hidState.phase == HidPhase.BUSY ->
             stringResource(R.string.bt_status_busy) to (stringResource(R.string.bt_retry) to { targets.settingsLeft(); targets.tvPairingShown() })
         connected -> stringResource(R.string.bt_backup_connected) to null
-        linked != null -> stringResource(R.string.bt_backup_paired) to null
+        linked != null && hidState.phase == HidPhase.CONNECTING -> stringResource(R.string.target_link_connecting) to null
+        linked != null -> stringResource(R.string.bt_backup_paired) to (stringResource(R.string.bt_connect) to { targets.connectHost(linked) })
         hidState.phase == HidPhase.STOPPED || hidState.phase == HidPhase.REGISTERING -> stringResource(R.string.bt_status_starting) to null
+        hidState.phase == HidPhase.CONNECTING -> stringResource(R.string.target_link_connecting) to null
         else -> stringResource(R.string.bt_backup_not_paired) to (stringResource(R.string.bt_make_visible) to {
             discoverable.launch(Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 120))
         })
     }
+    val computerAddresses = target.list.devices.filter { it.kind == io.kud.tutti.protocol.devices.DeviceKind.COMPUTER }.mapNotNull { it.bluetooth?.address }.toSet()
+    val bondedTvs = hidState.bonded.filter { !it.isComputer && it.address !in computerAddresses }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -113,20 +116,32 @@ fun TvBluetoothDialog(targets: TargetController, hid: HidLink, onDismiss: () -> 
                 if (action != null) {
                     Button(onClick = action.second, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(action.first) }
                 }
+                if (linked == null && bondedTvs.isNotEmpty() && hidState.phase != HidPhase.NEEDS_PERMISSION && hidState.phase != HidPhase.BLUETOOTH_OFF && hidState.phase != HidPhase.BUSY) {
+                    Text(stringResource(R.string.bt_bonded_pick), style = MaterialTheme.typography.titleSmall)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (host in bondedTvs) {
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { targets.connectHost(host.address) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text(host.name, maxLines = 1)
+                            }
+                        }
+                    }
+                }
                 if (linked == null && hidState.support != HidSupport.UNSUPPORTED) {
                     Text(stringResource(R.string.bt_pair_steps), style = MaterialTheme.typography.bodyMedium)
                 }
                 if (tv != null && linked != null) {
                     Text(stringResource(R.string.bt_layout), style = MaterialTheme.typography.titleSmall)
                     val layouts = tv.layouts()
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        layouts.forEachIndexed { index, layout ->
-                            SegmentedButton(
+                    SegmentedTrack {
+                        layouts.forEach { layout ->
+                            SegmentedOption(
+                                label = layoutLabel(layout),
                                 selected = layout == tv.layout(),
                                 onClick = { scope.launch { targets.setLayout(tv.id, layout) } },
-                                shape = SegmentedButtonDefaults.itemShape(index, layouts.size),
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(layoutLabel(layout), maxLines = 1) }
+                            )
                         }
                     }
                     Text(stringResource(R.string.bt_layout_explain), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

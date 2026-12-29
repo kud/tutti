@@ -124,6 +124,74 @@ fun PadModeSwitch(
     }
 }
 
+/**
+ * The pad's keyboard shortcut glyph (Erwann, 2026-12-27): mirrors [PadModeSwitch] in the opposite
+ * top corner whenever the TV has an open text field while the user is on the Pad, replacing the
+ * full-width banner above Scenes. A quiet 24 dp keyboard glyph in the primary tone with a tiny
+ * live dot; taps jump straight back to typing, while swipes starting in the corner stay swipes.
+ */
+@Composable
+fun PadKeyboardSwitch(
+    pressed: Boolean,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    atLeft: Boolean = false,
+) {
+    val label = stringResource(R.string.keyboard_open_from_pad)
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scheme = MaterialTheme.colorScheme
+
+    Box(modifier.size(PAD_SWITCH_ZONE.dp)) {
+        Box(
+            Modifier
+                .align(if (atLeft) AbsoluteAlignment.BottomRight else AbsoluteAlignment.BottomLeft)
+                .size(TARGET)
+                .clearAndSetSemantics {
+                    role = Role.Button
+                    contentDescription = label
+                    onClick(label = label) {
+                        onOpen()
+                        true
+                    }
+                }
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (event.key) {
+                        Key.Enter, Key.NumPadEnter, Key.Spacebar -> onOpen()
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }
+                .focusable(interactionSource = interaction)
+                .border(2.dp, scheme.onSurface.copy(alpha = if (focused) 1f else 0f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.graphicsLayer {
+                    val scale = if (pressed) PRESSED_SCALE else 1f
+                    scaleX = scale
+                    scaleY = scale
+                },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_keyboard),
+                    contentDescription = null,
+                    tint = if (pressed) scheme.onSurface else scheme.primary,
+                    modifier = Modifier.size(GLYPH),
+                )
+                androidx.compose.foundation.Canvas(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .size(6.dp),
+                ) {
+                    drawCircle(scheme.primary)
+                }
+            }
+        }
+    }
+}
+
 /** What a finished one-finger or two-finger touch on the touchpad means. */
 internal enum class PadTouchEnd { NOTHING, TAP, TWO_FINGER_TAP, SWITCH }
 

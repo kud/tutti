@@ -6,6 +6,7 @@
     <string name="system_no_device">No device</string>
     <string name="system_nothing_reachable">Nothing reachable</string>
     <string name="system_connecting">Connecting…</string>
+    <string name="system_connected">Connected</string>
     <string name="control_connecting_tv">Connecting to the TV</string>
     <string name="control_connecting_bar">Connecting to the bar</string>
     <string name="action_power">Power on or off</string>
@@ -40,6 +41,7 @@
     <string name="volume_label">Bar volume</string>
     <string name="volume_state_muted">%1$d, muted</string>
     <string name="volume_state_disconnected">Soundbar not connected</string>
+    <string name="volume_state_tv_fallback">Volume via TV</string>
     <string name="volume_mute">Mute</string>
     <string name="volume_unmute">Unmute</string>
     <string name="volume_muted">Muted</string>
@@ -99,6 +101,8 @@
     <string name="power_sheet_tv">TV only</string>
     <string name="power_sheet_bar">Soundbar only</string>
     <string name="power_sheet_both">Both</string>
+    <string name="power_tile_tv">TV</string>
+    <string name="power_tile_bar">Soundbar</string>
     <string name="power_sheet_turn_on">Turn on</string>
     <string name="power_sheet_turn_off">Turn off</string>
     <string name="power_sheet_turn_on_both">Turn both on</string>
@@ -108,11 +112,13 @@
     <string name="target_sheet_open">Choose what to control</string>
     <string name="target_sheet_title">Control</string>
     <string name="target_announce">Controlling %1$s</string>
+    <string name="target_line_bluetooth">%1$s · Bluetooth</string>
     <string name="target_link_lan">Over the network</string>
     <string name="target_link_bluetooth">Over Bluetooth</string>
+    <string name="target_link_connecting">Connecting…</string>
     <string name="target_link_none">Not connected</string>
-    <string name="link_bluetooth">Bluetooth</string>
-    <string name="link_indicator_bluetooth">Keys go over Bluetooth</string>
+    <string name="target_tv_bluetooth_idle">Bluetooth · keyboard &amp; mouse</string>
+    <string name="target_disconnect">Disconnect</string>
     <string name="card_control_computer">Control %1$s</string>
     <string name="computer_unavailable">Not available on the computer</string>
     <string name="computer_meaning_back">Escape on the computer</string>

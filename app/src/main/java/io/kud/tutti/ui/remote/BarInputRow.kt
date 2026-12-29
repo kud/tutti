@@ -3,12 +3,7 @@ package io.kud.tutti.ui.remote
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.RowScope
@@ -196,21 +191,15 @@ fun BarInputRow(state: TuttiUiState, controller: TuttiController, modifier: Modi
         }
         val choices = visibleBarInputs(barInputChoices(current), state.prefs.hiddenBarInputs, current)
         val scrolls = barInputScrolls(choices.size, LocalDensity.current.fontScale)
-        val outline = MaterialTheme.colorScheme.outline
-        Row(
-            Modifier
-                .fillMaxWidth()
+        io.kud.tutti.ui.common.SegmentedTrack(
+            enabled = reason == null,
+            scrollable = scrolls,
+            shape = INPUT_TRACK_SHAPE,
+            modifier = Modifier
                 .padding(top = 6.dp)
-                .alpha(if (reason == null) 1f else 0.6f)
-                .then(if (scrolls) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                .height(IntrinsicSize.Min)
-                .clip(CircleShape)
-                .border(1.dp, outline, CircleShape)
-                .selectableGroup()
                 .semantics { contentDescription = described },
         ) {
-            choices.forEachIndexed { index, option ->
-                if (index > 0) Box(Modifier.width(1.dp).fillMaxHeight().background(outline))
+            choices.forEach { option ->
                 InputSegment(
                     icon = barInputIcon(option),
                     label = barInputName(option, barValueLabel(feature, option), names),
@@ -268,58 +257,83 @@ private fun RowScope.InputSegment(
     onTap: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (selected) scheme.secondaryContainer else Color.Transparent, snappyOrFade(), label = "input")
-    val content = if (selected) scheme.onSecondaryContainer else scheme.onSurface
+    val activeFill = androidx.compose.ui.graphics.lerp(scheme.surfaceContainerHighest, scheme.primary, 0.16f)
+    val container by animateColorAsState(if (selected) activeFill else Color.Transparent, snappyOrFade(), label = "input")
+    val border by animateColorAsState(
+        if (selected) scheme.primary.copy(alpha = 0.52f) else Color.Transparent,
+        snappyOrFade(),
+        label = "inputBorder",
+    )
+    val labelColor by animateColorAsState(
+        if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+        snappyOrFade(),
+        label = "inputLabel",
+    )
+    val iconTint = when {
+        selected -> brandColour(icon)?.let { Color(it) } ?: scheme.primary
+        else -> brandColour(icon)?.let { Color(it).copy(alpha = 0.88f) } ?: scheme.onSurfaceVariant
+    }
     val interaction = remember { MutableInteractionSource() }
     val press = rememberPress(interaction, PressStyle.TILE)
     val refusedWord = stringResource(R.string.choice_refused)
     Column(
         Modifier
-            .then(if (fixedWidth) Modifier.widthIn(min = 76.dp) else Modifier.weight(1f))
-            .heightIn(min = 64.dp)
-            .background(container)
-            .holdForMenu(menuLabel, SEGMENT_SHAPE, enabled = menuEnabled, onRefused = onRefused, onLongPress = onMenu)
-            .selectable(
-                selected = selected,
-                interactionSource = interaction,
-                indication = rememberTuttiIndication(SEGMENT_SHAPE, layerColor = content),
-                role = Role.RadioButton,
-                onClick = onTap,
-            )
-            .then(if (refused) Modifier.semantics { stateDescription = refusedWord } else Modifier)
+            .then(if (fixedWidth) Modifier.widthIn(min = 74.dp) else Modifier.weight(1f))
+            .heightIn(min = 60.dp)
             .graphicsLayer {
                 scaleX = press.scale
                 scaleY = press.scale
             }
-            .padding(horizontal = 4.dp, vertical = 10.dp),
+            .clip(SEGMENT_SHAPE)
+            .background(container)
+            .border(1.dp, border, SEGMENT_SHAPE)
+            .holdForMenu(menuLabel, SEGMENT_SHAPE, enabled = menuEnabled, onRefused = onRefused, onLongPress = onMenu)
+            .selectable(
+                selected = selected,
+                interactionSource = interaction,
+                indication = rememberTuttiIndication(SEGMENT_SHAPE, layerColor = labelColor),
+                role = Role.RadioButton,
+                onClick = onTap,
+            )
+            .then(if (refused) Modifier.semantics { stateDescription = refusedWord } else Modifier)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
             when {
                 pending && LocalReducedMotion.current ->
-                    CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.size(18.dp), color = content, strokeWidth = 1.5.dp, trackColor = Color.Transparent)
-                pending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), color = content, strokeWidth = 1.5.dp, trackColor = Color.Transparent)
-                // The tick replaces the icon on the chosen input, as on DRC's segments.
-                selected -> Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-                refused -> Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-                // A brand logo keeps its own colour (Erwann, 2026-10-25), at the state's opacity.
-                else -> Icon(painterResource(icon), contentDescription = null, tint = brandColour(icon)?.let { Color(it).copy(alpha = content.alpha) } ?: content, modifier = Modifier.size(20.dp))
+                    CircularProgressIndicator(progress = { 0.75f }, modifier = Modifier.size(18.dp), color = scheme.primary, strokeWidth = 1.5.dp, trackColor = Color.Transparent)
+                pending -> CircularProgressIndicator(modifier = Modifier.size(18.dp), color = scheme.primary, strokeWidth = 1.5.dp, trackColor = Color.Transparent)
+                refused -> Icon(painterResource(R.drawable.ic_warning), contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                // Keep the source's own icon even when selected so TV / HDMI / Spotify remain instantly recognisable.
+                else -> Icon(painterResource(icon), contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
             }
         }
         Spacer(Modifier.height(4.dp))
         Text(
             label,
             style = MaterialTheme.typography.labelSmall,
-            color = content,
+            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+            color = labelColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(3.dp))
+        // Colour-independent active bar under the label (pill shape + bold label + indicator).
+        Box(
+            Modifier
+                .width(16.dp)
+                .height(2.5.dp)
+                .clip(CircleShape)
+                .background(if (selected) scheme.primary else Color.Transparent),
+        )
     }
 }
 
-private val SEGMENT_SHAPE = RoundedCornerShape(0.dp)
+private val INPUT_TRACK_SHAPE = RoundedCornerShape(18.dp)
+private val SEGMENT_SHAPE = RoundedCornerShape(14.dp)
 
 /** How long a refused input says so, like a refused tile. */
 private const val INPUT_FAILED_MS = 3_000L

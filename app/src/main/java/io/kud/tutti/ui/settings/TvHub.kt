@@ -62,7 +62,8 @@ internal object TvHub {
             TvPage.ADVANCED_PICTURE -> s.picture.any { it.target !in TvSettingCatalog.everydayTargets }
             TvPage.SOUND -> s.sound.isNotEmpty() || s.speaker.isNotEmpty() || s.outputWriteOnly
             TvPage.INPUTS -> tv.inputs.isNotEmpty()
-            TvPage.POWER -> s.powerSavingSupported || s.wol != null || s.sleepCode != null
+            TvPage.POWER -> s.powerSavingSupported || s.wol != null || s.sleepCode != null ||
+                s.ledIndicatorSupported || s.rebootSupported || s.terminateAppsSupported
             TvPage.ABOUT -> s.system?.let { it.model != null || it.generation != null } == true
         }
     }

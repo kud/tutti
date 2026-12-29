@@ -67,7 +67,7 @@ class OkHttpBraviaTransport internal constructor(
     private val socketFactory: SocketFactory = SocketFactory.getDefault(),
 ) : BraviaTransport {
     constructor(host: String, initialPin: ServerIdentityPin?, savePin: suspend (PublicKeyPin) -> Unit, requireAccess: () -> Unit) :
-        this(host, initialPin, savePin, HTTPS_PORT, HTTP_PORT, ::requireLan, READ_TIMEOUT_MS, requireAccess, LanRoute.socketFactory)
+        this(host, initialPin, savePin, HTTPS_PORT, HTTP_PORT, ::requireLan, READ_TIMEOUT_MS, requireAccess, LanRoute.socketFactory(host))
 
     @Volatile private var observedKeyPin: PublicKeyPin? = null
     @Volatile private var useHttp = false
@@ -77,7 +77,7 @@ class OkHttpBraviaTransport internal constructor(
         private set
     private val trust = PinningTrustManager(initialPin) { observedKeyPin = PublicKeyPin.of(it) }
 
-    private val client: OkHttpClient by lazy {
+    private val clientDelegate = lazy {
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(trust), SecureRandom())
         OkHttpClient.Builder()
@@ -103,6 +103,12 @@ class OkHttpBraviaTransport internal constructor(
             .followSslRedirects(false)
             .eventListener(AttemptListener)
             .build()
+    }
+    private val client: OkHttpClient by clientDelegate
+
+    /** Closes idle pooled sockets (e.g. when the LAN network changes or links pause). */
+    fun evictPool() {
+        if (clientDelegate.isInitialized()) client.connectionPool.evictAll()
     }
 
     override val scheme: String? get() = if (useHttp) "http" else if (observedKeyPin != null || trust.expected != null) "https" else null
@@ -184,8 +190,12 @@ class OkHttpBraviaTransport internal constructor(
             )
         }
         // The key only ever rides HTTPS to the pinned TV (the hostname verifier checks the pin).
+        // DIAL behind Sony's nginx can stall at EOF on keep-alive or gzip streams, so ask for
+        // identity encoding and Connection: close on icon GETs.
         fun get(withPsk: Boolean): IconFetch = execute(
             Request.Builder().url(target).get()
+                .header("Connection", "close")
+                .header("Accept-Encoding", "identity")
                 .apply { if (withPsk && credential != null && target.scheme == "https") header(credential.first, credential.second) },
             onAttempt = { current = it },
         ) { response ->
@@ -194,9 +204,9 @@ class OkHttpBraviaTransport internal constructor(
                 !response.isSuccessful -> failed(IconOutcome.HTTP_STATUS, "${response.code}")
                 response.body.contentLength() > maxBytes -> failed(IconOutcome.TOO_BIG)
                 else -> {
-                    val bytes = response.body.bytes()
+                    val bytes = readBoundedImage(response, maxBytes, onFailure = { seen(response) })
                     when {
-                        bytes.size > maxBytes -> failed(IconOutcome.TOO_BIG)
+                        bytes == null -> failed(IconOutcome.TOO_BIG)
                         !AppIcons.looksLikeImage(bytes) -> {
                             seen(response)
                             failed(IconOutcome.NOT_IMAGE, response.body.contentType()?.let { "${it.type}/${it.subtype}" })
@@ -281,11 +291,14 @@ class OkHttpBraviaTransport internal constructor(
         return try {
             executeOnce(request, attempt, read)
         } catch (e: IOException) {
-            if (attempt.freshConnection || e is InterruptedIOException || e is SSLException) throw e
+            if (attempt.freshConnection || e is InterruptedIOException || isPinMismatch(e)) throw e
             client.connectionPool.evictAll()
             executeOnce(request, Attempt().also(onAttempt), read)
         }
     }
+
+    private fun isPinMismatch(e: Throwable): Boolean =
+        generateSequence(e) { it.cause }.take(8).any { it is PinMismatchException }
 
     private fun <T> executeOnce(request: Request.Builder, attempt: Attempt, read: (Response) -> T): T =
         client.newCall(request.tag(Attempt::class.java, attempt).build()).execute().use(read)
@@ -331,10 +344,49 @@ class OkHttpBraviaTransport internal constructor(
 
     private fun urlHost(): String = if (host.contains(':')) "[$host]" else host
 
+    /**
+     * Reads up to [maxBytes] from [response]'s body, returning null if the body exceeds [maxBytes].
+     * On a body-read [IOException], records [onFailure] (so the diagnostic sees the 200 status and
+     * headers) unless a [java.net.SocketTimeoutException] hit after a complete PNG (`IEND`) had
+     * already arrived from a server that failed to close or sent a mismatched Content-Length.
+     */
+    private fun readBoundedImage(response: Response, maxBytes: Int, onFailure: () -> Unit): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        val stream = response.body.byteStream()
+        try {
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                if (out.size() + n > maxBytes) return null
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        } catch (e: java.net.SocketTimeoutException) {
+            val partial = out.toByteArray()
+            if (isCompletePng(partial)) return partial
+            onFailure()
+            throw e
+        } catch (e: IOException) {
+            onFailure()
+            throw e
+        }
+    }
+
+    private fun isCompletePng(bytes: ByteArray): Boolean {
+        if (bytes.size < PNG_HEADER.size + PNG_IEND.size) return false
+        for (i in PNG_HEADER.indices) if (bytes[i] != PNG_HEADER[i]) return false
+        val start = bytes.size - PNG_IEND.size
+        for (i in PNG_IEND.indices) if (bytes[start + i] != PNG_IEND[i]) return false
+        return true
+    }
+
     private companion object {
         const val MAX_ICON_BYTES = 512 * 1024
         const val HTTPS_PORT = 443
         const val HTTP_PORT = 80
         const val READ_TIMEOUT_MS = 8_000L
+        val PNG_HEADER = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val PNG_IEND = byteArrayOf(0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE.toByte(), 0x42, 0x60, 0x82.toByte())
     }
 }

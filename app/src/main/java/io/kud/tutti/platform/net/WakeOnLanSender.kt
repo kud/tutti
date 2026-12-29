@@ -21,7 +21,7 @@ class WakeOnLanSender(private val context: Context, private val requireAccess: (
     suspend fun send(tvHost: String, mac: String): Boolean = withContext(Dispatchers.IO) {
         if (runCatching { requireAccess() }.isFailure) return@withContext false
         val packet = WakeOnLan.magicPacket(mac) ?: return@withContext false
-        val (phone, prefix) = phoneIpv4() ?: (null to null)
+        val (phone, prefix) = phoneIpv4(tvHost) ?: (null to null)
         val targets = WakeOnLan.targets(tvHost, phone, prefix)
         if (targets.isEmpty()) return@withContext false
         var sent = false
@@ -29,7 +29,7 @@ class WakeOnLanSender(private val context: Context, private val requireAccess: (
             DatagramSocket().use { socket ->
                 // A DatagramSocket is created bound to a local port; Network.bindSocket accepts
                 // that (it pins the interface, not the address) as long as it is unconnected.
-                LanRoute.bind(socket)
+                LanRoute.bind(socket, tvHost)
                 socket.broadcast = true
                 repeat(BURSTS) { burst ->
                     for (target in targets) {
@@ -50,10 +50,10 @@ class WakeOnLanSender(private val context: Context, private val requireAccess: (
     }
 
     /** The phone's own IPv4 address and prefix on the current network, to find the subnet's broadcast. */
-    private fun phoneIpv4(): Pair<String, Int>? = runCatching {
+    private fun phoneIpv4(tvHost: String): Pair<String, Int>? = runCatching {
         val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null
-        // The LAN network's subnet, not the default's: over cellular the broadcast would be wrong.
-        val network = LanRoute.network ?: connectivity.activeNetwork ?: return null
+        // The subnet of the LAN network covering the TV, not the default's: over cellular the broadcast would be wrong.
+        val network = LanRoute.networkFor(tvHost) ?: connectivity.activeNetwork ?: return null
         val link = connectivity.getLinkProperties(network) ?: return null
         link.linkAddresses.firstOrNull { it.address is Inet4Address }?.let { it.address.hostAddress.orEmpty() to it.prefixLength }
     }.getOrNull()

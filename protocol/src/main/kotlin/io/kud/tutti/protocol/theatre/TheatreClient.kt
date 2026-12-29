@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.EOFException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -51,12 +53,15 @@ class TheatreClient(
     private var refreshJob: Job? = null
     private val refreshing = Mutex()
 
-    suspend fun connect(host: String) {
+    suspend fun connect(
+        host: String,
+        verifyFirst: Boolean = false,
+        verifyTimeoutMillis: Long = VERIFY_TIMEOUT_MS,
+    ) {
         disconnect()
         val conn = connector.connect(host, TheatreFeature.PORT)
         connection = conn
         wire.note("connected")
-        dispatch(TheatreEvent.Connected(true))
         readJob = scope.launch {
             val splitter = JsonStreamSplitter()
             try {
@@ -74,6 +79,8 @@ class TheatreClient(
                 conn.close()
                 if (connection === conn) {
                     connection = null
+                    probes.values.forEach { it.cancel() }
+                    probes.clear()
                     dispatch(TheatreEvent.Connected(false))
                 }
             }
@@ -96,6 +103,24 @@ class TheatreClient(
                 }
             }
         }
+        if (verifyFirst) {
+            val beforeHeard = heard
+            val answer = ask(TheatreFeature.VOLUME, verifyTimeoutMillis, waitForConnectedFlag = false)
+            if (connection !== conn) {
+                wire.note("closed before answering")
+                disconnect()
+                throw EOFException("bar closed port ${TheatreFeature.PORT} before answering")
+            }
+            if (answer == null && heard == beforeHeard) {
+                wire.note("silent after ${verifyTimeoutMillis}ms, closing")
+                disconnect()
+                throw BarSilentException()
+            }
+            if (answer == null) {
+                ask(TheatreFeature.VOLUME, verifyTimeoutMillis, waitForConnectedFlag = false)
+            }
+        }
+        dispatch(TheatreEvent.Connected(true))
         // Paced, so it takes seconds: the caller learns it is connected before it ends.
         refreshJob = scope.launch { refreshAll() }
     }
@@ -194,14 +219,26 @@ class TheatreClient(
         return features.filter { it in unanswered }
     }
 
-    /** One `get`, awaited: the result, or null on silence. */
-    private suspend fun ask(feature: TheatreFeature, timeoutMillis: Long): TheatreInbound.Result? {
+    /** One `get`, awaited: the result, or null on silence or a peer-side close. */
+    private suspend fun ask(
+        feature: TheatreFeature,
+        timeoutMillis: Long,
+        waitForConnectedFlag: Boolean = true,
+    ): TheatreInbound.Result? {
         val request = TheatreOutbound.GetRequest(nextId(), feature.key)
         val answer = CompletableDeferred<TheatreInbound.Result>()
         probes[request.id] = answer
         return try {
-            send(request)
-            withTimeoutOrNull(timeoutMillis) { answer.await() }
+            send(request, waitForConnectedFlag = waitForConnectedFlag, waitMillis = if (waitForConnectedFlag) pacing.answerMillis else timeoutMillis)
+            when {
+                answer.isCancelled -> null
+                answer.isCompleted -> answer.await()
+                !waitForConnectedFlag -> null
+                else -> withTimeoutOrNull(timeoutMillis) { answer.await() }
+            }
+        } catch (e: CancellationException) {
+            // Only swallow a peer-side cancel of [answer]; always propagate caller cancellation.
+            if (currentCoroutineContext().isActive) null else throw e
         } finally {
             probes.remove(request.id)
         }
@@ -220,7 +257,11 @@ class TheatreClient(
      */
     private val oneAtATime = Mutex()
 
-    private suspend fun send(request: TheatreOutbound) = oneAtATime.withLock {
+    private suspend fun send(
+        request: TheatreOutbound,
+        waitForConnectedFlag: Boolean = true,
+        waitMillis: Long = pacing.answerMillis,
+    ) = oneAtATime.withLock {
         val conn = connection ?: return@withLock
         dispatch(TheatreEvent.Sent(request, clock(), timeoutMillis))
         if (request is TheatreOutbound.SetRequest) {
@@ -241,8 +282,8 @@ class TheatreClient(
             return@withLock
         }
         // Hold the line until this one is answered (or given up on), then let the next go.
-        withTimeoutOrNull(pacing.answerMillis) {
-            state.first { request.id !in it.outstanding || !it.connected }
+        withTimeoutOrNull(waitMillis) {
+            state.first { request.id !in it.outstanding || (waitForConnectedFlag && !it.connected) || connection !== conn }
         }
     }
 
@@ -311,8 +352,14 @@ class TheatreClient(
     companion object {
         private const val TICK_MILLIS = 250L
         private const val MAX_ID = 9_999
+        private const val VERIFY_TIMEOUT_MS = 2_500L
     }
 }
+
+/** TCP 33336 accepted the connection, but the soundbar sent no reply within the handshake timeout. */
+class BarSilentException(
+    message: String = "connected to port ${TheatreFeature.PORT}, but the bar sent no answer",
+) : java.io.IOException(message)
 
 /**
  * Refresh pacing. Defaults: one `get` in flight (the bar drops overlapping requests), 60 ms between writes, 1.5 s for an answer,

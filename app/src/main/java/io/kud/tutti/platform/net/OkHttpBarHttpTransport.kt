@@ -27,7 +27,7 @@ class OkHttpBarHttpTransport internal constructor(
     private val requireAccess: () -> Unit = {},
     private val socketFactory: SocketFactory = SocketFactory.getDefault(),
 ) : BarHttpTransport {
-    constructor(host: String, requireAccess: () -> Unit) : this(host, BarHttpKey.PORT, ::requireLan, requireAccess, LanRoute.socketFactory)
+    constructor(host: String, requireAccess: () -> Unit) : this(host, BarHttpKey.PORT, ::requireLan, requireAccess, LanRoute.socketFactory(host))
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()

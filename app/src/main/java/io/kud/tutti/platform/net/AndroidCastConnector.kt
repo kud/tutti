@@ -4,7 +4,6 @@ import io.kud.tutti.protocol.cast.CastConnection
 import io.kud.tutti.protocol.cast.CastConnector
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
 import java.security.cert.CertificateException
@@ -28,10 +27,11 @@ class AndroidCastConnector internal constructor(
     private val checkHost: (String) -> Unit,
     private val readTimeoutMs: Int,
     private val requireAccess: () -> Unit = {},
-    private val bind: (Socket) -> Unit = {},
+    private val bind: (Socket, String) -> Boolean = { _, _ -> false },
+    private val unreachable: (String) -> Unit = {},
 ) : CastConnector {
     @Inject constructor(localNetwork: LocalNetworkPermission) :
-        this(::requireLan, CAST_READ_TIMEOUT_MS, localNetwork::require, { LanRoute.bind(it) })
+        this(::requireLan, CAST_READ_TIMEOUT_MS, localNetwork::require, LanRoute::bind, LanRoute::unreachable)
 
     override suspend fun connect(host: String, port: Int): CastConnection = closingIfCancelled { opened -> withContext(Dispatchers.IO) {
         requireAccess()
@@ -39,10 +39,8 @@ class AndroidCastConnector internal constructor(
         val recorder = PeerRecorder()
         val context = SSLContext.getInstance("TLS")
         context.init(null, arrayOf(recorder), SecureRandom())
-        val raw = Socket()
+        val raw = connectLan(host, port, CONNECT_TIMEOUT_MS, bind, unreachable)
         try {
-            bind(raw)
-            raw.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
             raw.tcpNoDelay = true
             raw.soTimeout = readTimeoutMs
             val ssl = context.socketFactory.createSocket(raw, host, port, true) as SSLSocket

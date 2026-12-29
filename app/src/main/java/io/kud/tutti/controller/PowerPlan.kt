@@ -66,3 +66,22 @@ fun shortPress(hasTv: Boolean, tvPowered: Boolean?, barPowered: Boolean?): Pair<
  */
 fun wakesInstead(keyCode: Int, long: Boolean, remoteReady: Boolean): Boolean =
     keyCode == io.kud.tutti.protocol.atv.V2Key.POWER && !long && !remoteReady
+
+/**
+ * The TV's power from the remote link's word, else IP control's — only while IP control is online.
+ * A REST link that went unreachable keeps its last [PowerStatus] only until cleared; never treat a
+ * stale ACTIVE reading as proof the TV is still on.
+ */
+internal fun tvPoweredFrom(
+    remotePowered: Boolean?,
+    restOnline: Boolean,
+    restPower: io.kud.tutti.protocol.bravia.PowerStatus,
+): Boolean? = remotePowered ?: if (!restOnline) {
+    null
+} else {
+    when (restPower) {
+        io.kud.tutti.protocol.bravia.PowerStatus.ACTIVE -> true
+        io.kud.tutti.protocol.bravia.PowerStatus.STANDBY -> false
+        io.kud.tutti.protocol.bravia.PowerStatus.UNKNOWN -> null
+    }
+}

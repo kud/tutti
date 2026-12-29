@@ -25,29 +25,90 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.kud.tutti.R
 import io.kud.tutti.auto.AutoPlayback
 import io.kud.tutti.controller.TuttiController
+import io.kud.tutti.controller.TuttiUiState
 import io.kud.tutti.controller.VolumeRules
 import io.kud.tutti.platform.data.AppPrefs
+import io.kud.tutti.protocol.apps.AppHistory
 import io.kud.tutti.protocol.auto.NightHours
+import io.kud.tutti.protocol.scenes.AppProfiles
+import io.kud.tutti.ui.common.OptionsRow
 import io.kud.tutti.ui.common.RevealRow
 import io.kud.tutti.ui.common.SettingsGroup
 import io.kud.tutti.ui.common.SettingsRow
 import io.kud.tutti.ui.common.SwitchRow
+import io.kud.tutti.ui.scenes.appName
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 /**
- * Settings › Automatic (Erwann, 2026-11-12): two opt-ins, each off by default, in one group that
- * stands on its own (the Settings pages are being reorganised; this drops in wherever it lands).
- * The choices sync with the rest of the preferences; the phone permission is this phone's own, so a
- * synced "on" without it says so and offers the grant.
+ * Settings › Automatic: pause during calls, sound that follows the hour, and per-app scene
+ * profiles (with one-tap smart defaults). Every choice syncs with the rest of the preferences;
+ * the phone permission is this phone's own.
  */
 @Composable
-internal fun AutomaticGroup(prefs: AppPrefs, controller: TuttiController) {
+internal fun AutomaticGroup(state: TuttiUiState, controller: TuttiController) {
+    val prefs = state.prefs
     // Its own page (Settings › Automatic), whose title names it: no header of its own.
     SettingsGroup(null, Modifier.padding(top = 8.dp)) {
         CallPauseRow(prefs.pauseForCalls, controller::setPauseForCalls)
         NightHoursRows(prefs, controller)
+    }
+    AppScenesGroup(state, controller)
+}
+
+private const val NO_SCENE = ""
+
+/**
+ * "Scenes follow apps": surfaces the synced [io.kud.tutti.protocol.scenes.AppProfile] rules in
+ * Settings › Automatic so each installed streaming or music app can apply a scene's picture and
+ * soundbar settings automatically without switching inputs.
+ */
+@Composable
+private fun AppScenesGroup(state: TuttiUiState, controller: TuttiController) {
+    val scenes = state.scenes.map { it.scene }
+    if (scenes.isEmpty()) return
+    val installed = state.visibleApps.map { it.packageName }.toSet()
+    val curated = AppProfiles.CINEMA_APPS + AppProfiles.MUSIC_APPS + AppProfiles.SERIES_APPS
+    val front = state.remote.currentApp?.takeIf { it !in AppHistory.PASS_THROUGH }
+    val shownApps = (
+        state.profiles.map { it.appPackage } +
+            installed.filter { it in curated } +
+            listOfNotNull(front)
+        ).distinct()
+    val suggestions = AppProfiles.suggested(installed, scenes, state.profiles)
+    if (shownApps.isEmpty() && suggestions.isEmpty()) return
+
+    val noneLabel = stringResource(R.string.auto_scenes_none)
+    val sceneOptions = listOf(NO_SCENE to noneLabel) + scenes.map { it.id to it.name }
+    val profileByApp = state.profiles.associate { it.appPackage to it.sceneId }
+
+    SettingsGroup(stringResource(R.string.auto_scenes_group)) {
+        SettingsRow(
+            title = stringResource(R.string.auto_scenes_hint),
+            icon = R.drawable.ic_scene,
+        )
+        if (suggestions.isNotEmpty()) {
+            SettingsRow(
+                title = stringResource(R.string.auto_scenes_suggest),
+                detail = stringResource(R.string.auto_scenes_suggest_detail),
+                icon = R.drawable.ic_bolt,
+                onClick = controller::applySuggestedProfiles,
+            )
+        }
+        shownApps.forEach { pkg ->
+            val current = profileByApp[pkg] ?: NO_SCENE
+            val label = state.apps.firstOrNull { it.packageName == pkg }?.name ?: appName(pkg)
+            OptionsRow(
+                label = label,
+                selected = current,
+                valueLabel = sceneOptions.firstOrNull { it.first == current }?.second ?: noneLabel,
+                options = sceneOptions,
+                onSelect = { chosen ->
+                    controller.setProfile(pkg, chosen.takeIf { it.isNotEmpty() })
+                },
+            )
+        }
     }
 }
 
@@ -132,7 +193,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.NightHoursRows(prefs:
         notice = if (window.enabled && window.start == window.end) stringResource(R.string.auto_night_same) else null,
     )
     RevealRow(visible = window.enabled) {
-        androidx.compose.foundation.layout.Column {
+        androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(1.dp)) {
             SettingsRow(
                 title = stringResource(R.string.auto_night_from),
                 detail = from,

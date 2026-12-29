@@ -18,6 +18,10 @@ data class TargetRow(
     val current: Boolean,
     /** A computer whose TV input isn't showing: the row offers "Show on the TV" ([showOnTvOffered]). */
     val showOnTv: Boolean = false,
+    /** True while Bluetooth HID is actively connecting to this device. */
+    val connecting: Boolean = false,
+    /** True for the TV's keyboard-and-mouse Bluetooth row, alongside its network row. */
+    val bluetoothMode: Boolean = false,
 )
 
 /**
@@ -32,7 +36,7 @@ fun showOnTvOffered(computer: Boolean, hdmiInput: String?, tvInput: String?, tvP
  * The chip shows only when there is a choice: with the TV alone present the remote simply is the
  * TV's, and a chip that opens a sheet of one row would be noise.
  */
-fun targetChipShown(rows: List<TargetRow>): Boolean = rows.size > 1 && rows.any { it.kind != TargetKind.TV }
+fun targetChipShown(rows: List<TargetRow>): Boolean = rows.size > 1 && rows.any { it.kind != TargetKind.TV || it.bluetoothMode }
 
 /** The current row, or the TV's when none is marked (the remote's frame). */
 fun currentTarget(rows: List<TargetRow>): TargetRow? = rows.firstOrNull { it.current } ?: rows.firstOrNull { it.kind == TargetKind.TV }

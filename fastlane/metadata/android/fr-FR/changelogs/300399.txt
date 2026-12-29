@@ -1,0 +1,1 @@
+Nouveau en 0.3.3 : la saisie sur la TV marche comme avec Google TV. Le clavier de tutti s’ouvre tout seul quand la TV sélectionne un champ, la première lettre n’est plus perdue, rien n’est tapé deux fois, et le texte part vers la TV en une fois, une demi-seconde après la dernière touche. Sans barre de son, la télécommande garde la même disposition qu’avec.

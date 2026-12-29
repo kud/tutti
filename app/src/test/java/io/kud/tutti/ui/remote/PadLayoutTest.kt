@@ -234,4 +234,27 @@ class PadLayoutTest {
             }
         }
     }
+
+    @Test
+    fun `switching between classic remote and bluetooth pointer keeps the exact same pad height`() {
+        for ((w, h) in listOf(360f to 640f, 360f to 760f, 390f to 844f, 412f to 915f)) {
+            val available = h - chrome
+            val padWidth = w - 32f - 12f - 64f
+            for (size in PadSize.entries) {
+                val classic = placePad(available, padWidth, size, pointer = false)
+                val pointer = placePad(available, padWidth, size, pointer = true)
+                assertEquals(classic, pointer)
+            }
+        }
+    }
+
+    @Test
+    fun `phones in landscape use the two-column layout while portrait phones and tall tablets stay stacked`() {
+        assertTrue(isLandscapeRemote(widthDp = 915f, heightDp = 412f))
+        assertTrue(isLandscapeRemote(widthDp = 780f, heightDp = 360f))
+        assertTrue(!isLandscapeRemote(widthDp = 412f, heightDp = 915f))
+        assertTrue(!isLandscapeRemote(widthDp = 390f, heightDp = 844f))
+        assertTrue(!isLandscapeRemote(widthDp = 1024f, heightDp = 768f))
+        assertTrue(!isLandscapeRemote(widthDp = 500f, heightDp = 400f))
+    }
 }

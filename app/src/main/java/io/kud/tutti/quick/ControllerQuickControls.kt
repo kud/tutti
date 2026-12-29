@@ -55,7 +55,7 @@ class ControllerQuickControls @Inject constructor(
 
     /** Off only: the notification's "Turn off" never wakes a room that went off meanwhile. */
     override suspend fun powerOff() = held(until = ::powerSettled) {
-        if (controller.state.value.powered != false) controller.power(PowerTarget.BOTH, false)
+        if (controller.state.value.powered != false) controller.powerOffAndAwait(PowerTarget.BOTH)
     }
 
     override suspend fun volumeUp() = step(+1)

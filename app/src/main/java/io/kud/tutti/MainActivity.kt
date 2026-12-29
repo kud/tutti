@@ -131,7 +131,12 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            TuttiTheme(darkTheme = dark, trueBlack = state.prefs.trueBlack) {
+            TuttiTheme(
+                darkTheme = dark,
+                trueBlack = state.prefs.trueBlack,
+                lightPalette = state.prefs.lightPalette,
+                darkPalette = state.prefs.darkPalette,
+            ) {
                 WindowBackground.Follow(this@MainActivity)
                 CompositionLocalProvider(
                     LocalMessages provides remember { Messages() },
@@ -206,6 +211,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        controller.appForeground(true)
         controller.retain()
         // A grant made outside the app's own dialog (the system Settings page, or Bluetooth's
         // NEARBY_DEVICES group carrying it) arrives while there is no launcher callback to see it.
@@ -220,6 +226,7 @@ class MainActivity : ComponentActivity() {
         // The HID role is never held in the background.
         target.appForeground(false)
         sync.flush()
+        controller.appForeground(false)
         controller.release()
         super.onStop()
     }
@@ -238,8 +245,14 @@ class MainActivity : ComponentActivity() {
         if (controller.remoteInFront) {
             val code = event.keyCode
             val volumeKey = code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-            if (volumeKey && controller.state.value.devices.bar != null) {
-                if (event.action == KeyEvent.ACTION_DOWN) controller.volumeStep(if (code == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1)
+            if (volumeKey && (controller.state.value.devices.bar != null || controller.state.value.links.tv == io.kud.tutti.controller.Link.ONLINE)) {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    val up = code == KeyEvent.KEYCODE_VOLUME_UP
+                    val barLive = controller.state.value.bar.connected
+                    if (!up || barLive || event.repeatCount == 0) {
+                        controller.volumeStep(if (up) 1 else -1)
+                    }
+                }
                 return true
             }
             if (!volumeKey && event.action == KeyEvent.ACTION_DOWN && isHardwareKeyboard(event)) {

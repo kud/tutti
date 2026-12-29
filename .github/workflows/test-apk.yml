@@ -1,0 +1,91 @@
+name: Test APK
+
+# A test build of any branch or commit, published where a phone can download it with no login:
+# one rolling pre-release tagged `test-apk`, its single asset `tutti-test.apk` replaced each run.
+# The tag has no `v`, so android.yml's release job never fires, and the in-app updater never offers
+# it: `AppVersion.parse` refuses the tag (protocol/update/Updates.kt), on either channel.
+# The APK is the github flavour's debug build (`.debug` id, the committed debug key), so it installs
+# beside the released app and each test build installs over the last.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit SHA to build"
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-apk
+  cancel-in-progress: false
+
+jobs:
+  test-apk:
+    name: Build and publish the test APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      TAG: test-apk
+      ASSET: tutti-test.apk
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6.5.0
+
+      - name: Name the build
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "SHA=$sha" >> "$GITHUB_ENV"
+          echo "TUTTI_VERSION_NAME=test-${sha:0:7}" >> "$GITHUB_ENV"
+          # Above every versionCode a `.debug` install ever had (every 0.x code stays under 1e8), and
+          # rising per run, so a test APK always installs over the previous one.
+          echo "TUTTI_VERSION_CODE=$((1000000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      # Non-debuggable like a dev pre-release (app/build.gradle.kts): ART compiles it, so it feels
+      # like the real app.
+      - name: Assemble
+        run: |
+          ./gradlew --stacktrace -Ptutti.devRelease :app:assembleGithubDebug
+          apk=app/build/outputs/apk/github/debug/app-github-debug.apk
+          [ -f "$apk" ] || { echo "::error::$apk not found"; ls -la app/build/outputs/apk/github/debug/ || true; exit 1; }
+          cp "$apk" "$RUNNER_TEMP/$ASSET"
+
+      - name: Publish to the rolling pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          repo="$GITHUB_REPOSITORY"
+          notes="Test build of $REF @ $SHA. Debug flavour, not a release, not for F-Droid."
+          if gh api "repos/$repo/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$repo/git/refs/tags/$TAG" -f sha="$SHA" -F force=true >/dev/null
+          else
+            gh api -X POST "repos/$repo/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA" >/dev/null
+          fi
+          if id=$(gh api "repos/$repo/releases/tags/$TAG" -q .id 2>/dev/null); then
+            gh api -X PATCH "repos/$repo/releases/$id" -f body="$notes" -F prerelease=true -f make_latest=false >/dev/null
+            for asset in $(gh api "repos/$repo/releases/$id/assets" -q '.[].id'); do
+              gh api -X DELETE "repos/$repo/releases/assets/$asset"
+            done
+          else
+            id=$(gh api -X POST "repos/$repo/releases" -f tag_name="$TAG" -f name="Test APK" -f body="$notes" \
+              -F prerelease=true -f make_latest=false -q .id)
+          fi
+          gh api -X POST "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$ASSET" \
+            -H "Content-Type: application/vnd.android.package-archive" --input "$RUNNER_TEMP/$ASSET" -q .browser_download_url
+          latest=$(gh api "repos/$repo/releases/latest" -q .tag_name)
+          [ "$latest" != "$TAG" ] || { echo "::error::$TAG became the latest release"; exit 1; }
+          echo "Latest release is still $latest" >> "$GITHUB_STEP_SUMMARY"
+          echo "Download: https://github.com/$repo/releases/download/$TAG/$ASSET" >> "$GITHUB_STEP_SUMMARY"

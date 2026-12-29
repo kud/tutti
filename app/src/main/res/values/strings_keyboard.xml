@@ -6,6 +6,7 @@
     <string name="keyboard_dictation_unavailable">Dictation is not available on this phone</string>
     <string name="keyboard_live">Live on the TV</string>
     <string name="keyboard_waiting">No text field on the TV yet</string>
+    <string name="keyboard_by_keys">Typing key by key</string>
     <string name="keyboard_waiting_hint">Type, or pick a text field on the TV</string>
     <string name="keyboard_sent_closed">Sent · the TV closed the field</string>
     <string name="keyboard_closed">The TV closed the field</string>
@@ -17,4 +18,8 @@
     <string name="keyboard_undo">Undo</string>
     <string name="keyboard_unreachable">%1$s unreachable</string>
     <string name="keyboard_volume">Volume %1$d</string>
+    <string name="keyboard_pad">Pad</string>
+    <string name="keyboard_tv_back">TV Back</string>
+    <string name="keyboard_input_placeholder">Type for the TV…</string>
+    <string name="keyboard_open_from_pad">Open TV keyboard</string>
 </resources>

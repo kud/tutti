@@ -45,10 +45,17 @@ class AtvRemote(
     deviceInfo: ClientDeviceInfo = ClientDeviceInfo(),
     /** Milliseconds on a clock that keeps counting while the phone sleeps. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Called once whenever the TV's [ImeStyle] is learnt from a live edit echo. */
+    private val onImeStyleLearnt: (ImeStyle) -> Unit = {},
 ) {
     private val session = RemoteSession(deviceInfo)
     private val mutableState = MutableStateFlow(RemoteState())
     val state: StateFlow<RemoteState> = mutableState.asStateFlow()
+
+    /** Seeds the persisted [ImeStyle] for the configured TV so we never repeat an insert/replace trial on every launch. */
+    fun seedImeStyle(style: ImeStyle) {
+        mutableState.update { it.copy(imeStyle = style) }
+    }
 
     private val writeLock = Mutex()
 
@@ -62,6 +69,11 @@ class AtvRemote(
     val voiceEvents: SharedFlow<VoiceEvent> = mutableVoiceEvents.asSharedFlow()
 
     private var voiceTimer: Job? = null
+
+    private val mutableConnected = MutableStateFlow(false)
+
+    /** True while a TLS transport is open and its read loop is running. */
+    val connected: StateFlow<Boolean> = mutableConnected.asStateFlow()
 
     @Volatile private var connection: TlsConnection? = null
 
@@ -86,6 +98,7 @@ class AtvRemote(
         val conn = connector.connect(host, PORT, identity, serverPin)
         heardAt = clock()
         connection = conn
+        mutableConnected.value = true
         readJob = scope.launch {
             val decoder = FrameDecoder()
             try {
@@ -97,13 +110,36 @@ class AtvRemote(
                         } catch (e: IOException) {
                             continue
                         }
+                        // The TV changing field (or app): what was being held goes first, to the field it
+                        // was typed for. The reducer is pure, so a dry run tells; the same field announced
+                        // again (a show request after the keyboard's start or an edit) changes nothing and
+                        // flushes nothing.
+                        val holding = synchronized(typing) { debounce.holding }
+                        if (holding && (message.remote_ime_show_request != null || message.remote_ime_key_inject != null)) {
+                            val before = mutableState.value
+                            val after = session.reduce(before, message, now(), holding = true).state
+                            if (after.imeShows != before.imeShows || after.currentApp != before.currentApp || (before.ime != null && after.ime == null)) flushTyping()
+                        }
+                        val stillHolding = synchronized(typing) { debounce.holding }
                         var replies: List<RemoteMessage> = emptyList()
+                        var learntStyle: ImeStyle? = null
                         mutableState.update { current ->
-                            val step = session.reduce(current, message)
+                            val step = session.reduce(current, message, now(), holding = stillHolding)
                             replies = step.replies
+                            learntStyle = if (current.imeStyle == ImeStyle.UNKNOWN && step.state.imeStyle != ImeStyle.UNKNOWN) step.state.imeStyle else null
                             step.state
                         }
-                        replies.forEach { write(conn, it) }
+                        learntStyle?.let(onImeStyleLearnt)
+                        imeWire.received(message, mutableState.value, now())
+                        val (keyReplies, immediateReplies) = replies.partition { it.remote_key_inject != null }
+                        immediateReplies.forEach { write(conn, it) }
+                        if (keyReplies.isNotEmpty()) {
+                            synchronized(typing) { typing.addAll(keyReplies) }
+                            scope.launch { drainTyping() }
+                        }
+                        if (keyReplies.isNotEmpty() || RemoteSession.settleAtMs(mutableState.value) != null) {
+                            watchAnswer()
+                        }
                         message.remote_voice_begin?.let { begin ->
                             voiceStep { VoiceSession.begin(it, begin.session_id, now()) }
                         }
@@ -119,6 +155,7 @@ class AtvRemote(
                 conn.close()
                 if (connection === conn) {
                     connection = null
+                    mutableConnected.value = false
                     mutableState.update { it.copy(ready = false) }
                     mutableVoice.update { VoiceSession.disconnected(it, now()) }
                 }
@@ -142,8 +179,19 @@ class AtvRemote(
     fun disconnect() {
         val conn = connection
         connection = null
+        mutableConnected.value = false
         failure = null
         readJob?.cancel()
+        debounceJob?.cancel()
+        debounceJob = null
+        answerWatch?.cancel()
+        answerWatch = null
+        answerWatchDeadline = Long.MAX_VALUE
+        synchronized(typing) {
+            named.clear()
+            debounce.flush()
+            typing.clear()
+        }
         conn?.close()
         mutableState.update { it.disconnected() }
         mutableVoice.update { VoiceSession.disconnected(it, now()) }
@@ -210,7 +258,9 @@ class AtvRemote(
     suspend fun sendKey(keyCode: Int, direction: KeyDirection = KeyDirection.SHORT): Boolean {
         val message = RemoteMessages.key(keyCode, direction) ?: return false
         if (keyCode == V2Key.ENTER || keyCode == V2Key.NUMPAD_ENTER) beforeEnter()
-        return send(message)
+        val ok = send(message)
+        if (ok) mutableState.update { session.onKeySent(it, keyCode) }
+        return ok
     }
 
     /**
@@ -230,16 +280,66 @@ class AtvRemote(
     /** The key held by [holdKey] comes up (END_LONG). */
     suspend fun releaseKey(keyCode: Int): Boolean = sendKey(keyCode, KeyDirection.END_LONG)
 
+    /** The last typing frames both ways, for the diagnostic report. */
+    val imeWire = ImeWireLog()
+
     private val typing = ArrayDeque<RemoteMessage>()
     private val typingLock = Mutex()
 
+    private val debounce = TypeDebounce(TYPE_QUIET_MS)
+    private var debounceJob: Job? = null
+
+    /** Characters already named as untypable in the burst being held, so each is said once. */
+    private val named = mutableSetOf<Char>()
+
     /**
-     * The phone field's whole text, on every change. Not suspending on purpose: the mirror and
-     * the queue take each keystroke in the order it was typed, on the caller's thread, and one
-     * drainer sends them in that order. A coroutine per keystroke on a pool once let "ph" reach
-     * the mirror before "p" did.
+     * The phone field's whole text, on every change. Held while typing goes on and sent as one
+     * change [TYPE_QUIET_MS] after the last keystroke ([TypeDebounce]); an explicit Clear (`""`),
+     * Enter, leaving the keyboard ([flushTyping]) and the TV changing field send it at once.
+     * Returns the characters the TV can't be sent by key presses, named as they are typed (a dry
+     * run on the current state).
      */
     fun type(text: String): List<Char> {
+        val now = now()
+        if (text.isEmpty()) {
+            debounceJob?.cancel()
+            debounceJob = null
+            synchronized(typing) {
+                named.clear()
+                debounce.flush()
+                // Drop any older queued typing frames so stale characters never land after Clear.
+                typing.clear()
+            }
+            return typeNow("")
+        }
+        val dropped = synchronized(typing) {
+            val immediate = debounce.typed(text, now)
+            if (immediate != null) return typeNow(immediate)
+            session.type(mutableState.value, text, now).dropped.filter { named.add(it) }
+        }
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(TYPE_QUIET_MS)
+            flushTyping()
+        }
+        return dropped
+    }
+
+    /** What the phone shows goes now, if typing was being held. */
+    fun flushTyping() {
+        val text = synchronized(typing) {
+            named.clear()
+            debounce.flush()
+        } ?: return
+        typeNow(text)
+    }
+
+    /**
+     * Sends [text] now. Not suspending on purpose: the mirror and the queue take each change in
+     * the order it was typed, on the caller's thread, and one drainer sends them in that order. A
+     * coroutine per keystroke on a pool once let "ph" reach the mirror before "p" did.
+     */
+    private fun typeNow(text: String): List<Char> {
         var dropped = emptyList<Char>()
         synchronized(typing) {
             var messages = emptyList<RemoteMessage>()
@@ -255,9 +355,22 @@ class AtvRemote(
 
     private suspend fun drainTyping() {
         typingLock.withLock {
+            var lastKeyCode: Int? = null
             while (true) {
                 val next = synchronized(typing) { typing.removeFirstOrNull() } ?: break
+                val code = next.remote_key_inject?.key_code?.value
+                val isDelete = code == V2Key.DEL || code == V2Key.FORWARD_DEL
+                val prevWasNavOrDelete = lastKeyCode == V2Key.DEL || lastKeyCode == V2Key.FORWARD_DEL || lastKeyCode == V2Key.MOVE_END
+                // Pace consecutive deletes so Android TV's InputDispatcher never drops them during
+                // Clear or rapid editing; insert a settle barrier before a batch edit so key
+                // events injected via InputDispatcher land before IME InputConnection commits text.
+                if (isDelete && prevWasNavOrDelete) {
+                    delay(RemoteSession.DEL_PACE_MS)
+                } else if (next.remote_ime_batch_edit != null && lastKeyCode != null) {
+                    delay(RemoteSession.KEY_TO_EDIT_SETTLE_MS)
+                }
                 send(next)
+                lastKeyCode = code
             }
         }
     }
@@ -273,44 +386,69 @@ class AtvRemote(
     }
 
     private var answerWatch: Job? = null
+    @Volatile private var answerWatchDeadline: Long = Long.MAX_VALUE
 
     /**
-     * Once an edit is out, checks it was answered within [RemoteSession.ACK_MS] even if nothing
-     * more is typed: an unanswered one goes as keys then, not on the next keystroke.
+     * Schedules [settleTyping] at the earliest deadline [RemoteSession.settleAtMs] requires
+     * (clear verification, post-typing sync repair, counter switch, or key fallback). Cancels
+     * and restarts if a shorter deadline arrives so Clear never waits behind a 5 s ACK sleep.
      */
     private fun watchAnswer() {
-        if (mutableState.value.imeSentAt == null || answerWatch?.isActive == true) return
+        val nextDeadline = RemoteSession.settleAtMs(mutableState.value) ?: return
+        if (answerWatch?.isActive == true && nextDeadline >= answerWatchDeadline) return
+        answerWatch?.cancel()
+        answerWatchDeadline = nextDeadline
         answerWatch = scope.launch {
-            while (true) {
-                val sentAt = mutableState.value.imeSentAt ?: break
-                val wait = sentAt + RemoteSession.ACK_MS - now()
-                if (wait > 0) {
-                    delay(wait)
-                    continue
+            try {
+                while (true) {
+                    val state = mutableState.value
+                    val deadline = RemoteSession.settleAtMs(state) ?: break
+                    answerWatchDeadline = deadline
+                    val wait = deadline - now()
+                    if (wait > 0) {
+                        delay(wait)
+                        continue
+                    }
+                    settleTyping()
+                    drainTyping()
+                    val after = mutableState.value
+                    val nextAfter = RemoteSession.settleAtMs(after)
+                    if (nextAfter == null || nextAfter <= deadline) break
                 }
-                settleTyping()
-                drainTyping()
-                break
+            } finally {
+                answerWatchDeadline = Long.MAX_VALUE
             }
         }
     }
 
     /**
      * Before Enter: what was typed reaches the field first. An edit still unanswered gets the
-     * rest of [RemoteSession.ACK_MS] to be, then goes as keys; and Enter never overtakes the
-     * typing queue, or it submitted the field before its last letters.
+     * rest of its wait ([RemoteSession.settleDelayMs]) to be, then settles; and Enter never
+     * overtakes the typing queue, or it submitted the field before its last letters.
      */
     private suspend fun beforeEnter() {
-        val sentAt = mutableState.value.imeSentAt
-        if (sentAt != null) {
-            val wait = sentAt + RemoteSession.ACK_MS - now()
+        flushTyping()
+        val state = mutableState.value
+        val sentAt = state.imeSentAt
+        val delayMs = RemoteSession.settleDelayMs(state)
+        if (sentAt != null && delayMs != null) {
+            val wait = sentAt + delayMs - now()
             if (wait > 0) withTimeoutOrNull(wait) { mutableState.first { it.imeSentAt == null } }
             settleTyping()
         }
         drainTyping()
     }
 
-    suspend fun launch(link: String): Boolean = send(RemoteMessages.appLink(link))
+    suspend fun launch(link: String): Boolean {
+        val ok = send(RemoteMessages.appLink(link))
+        if (ok) dismissField()
+        return ok
+    }
+
+    /** Clears a remembered TV text field when the user has navigated away from it on the remote. */
+    fun dismissField() {
+        mutableState.update { if (it.ime != null) it.copy(ime = null).fieldGone() else it }
+    }
 
 
     private suspend fun send(message: RemoteMessage): Boolean {
@@ -325,6 +463,9 @@ class AtvRemote(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // A broken pipe / reset proves the link is dead now: drop immediately so tvRemoteLoop
+            // reconnects right away instead of sitting ONLINE until read timeout.
+            if (connection === conn) disconnect()
             false
         }
     }
@@ -332,17 +473,24 @@ class AtvRemote(
     private suspend fun write(conn: TlsConnection, message: RemoteMessage) {
         val bytes = Framing.frame(message.encode())
         writeLock.withLock { conn.send(bytes) }
+        imeWire.sent(message, now())
     }
 
     companion object {
         const val PORT = 6466
 
         /**
-         * Silence that marks a session dead: two of the TV's ~5 s pings missed, with margin. Only
-         * checked at a key or on coming back, never by a timer, since nothing on the wire proves
-         * the pings hold in every TV state.
+         * Quiet after the last keystroke before the text goes to the TV (Erwann, 2026-12-18:
+         * a real debounce, 500 ms). 0 sends every keystroke live.
          */
-        const val STALE_MS = 12_000L
+        const val TYPE_QUIET_MS = 500L
+
+        /**
+         * Silence that marks a session dead: sits just past the socket read timeout (25 s) so an
+         * awake TV pausing pings under load is never self-killed on a key press, while a phone
+         * waking from deep sleep drops its dead socket at once.
+         */
+        const val STALE_MS = 26_000L
         private const val VOICE_TICK_MS = 250L
     }
 }

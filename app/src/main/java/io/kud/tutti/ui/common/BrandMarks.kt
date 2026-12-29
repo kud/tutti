@@ -97,10 +97,16 @@ private val faces: Map<String, BrandFace?> = mapOf(
 internal val tvOnly: Map<String, String> = mapOf(
     "com.sony.dtv.all4launcher" to "channel4",
     "com.sony.dtv.itvlauncher" to "itvx",
+    "com.sony.dtv.my5launcher" to "channel5",
+    "com.sony.dtv.iplayerlauncher" to "bbciplayer",
+    "com.sony.dtv.soundslauncher" to "bbcsounds",
+    "com.sony.dtv.ardlauncher" to "ard",
+    "com.apple.atve.sony.appletv" to "appletv",
     "org.localsend.localsend_app" to "localsend",
     "com.channel4.ondemand" to "channel4",
     "air.ITVMobilePlayer" to "itvx",
     "com.channel5.my5" to "channel5",
+    "com.mobileiq.demand5" to "channel5",
     "bbc.iplayer.android" to "bbciplayer",
     "uk.co.bbc.sounds" to "bbcsounds",
     "com.sony.dtv.calibrationmonitor" to "calman",
@@ -141,6 +147,11 @@ fun systemSymbol(packageName: String?): Int? = when (packageName) {
     "com.sony.dtv.notificationcenter" -> R.drawable.ic_notifications
     "com.sony.dtv.smarthelp" -> R.drawable.ic_help
     "com.sony.dtv.ecodashboard" -> R.drawable.ic_bolt
+    "com.sony.dtv.smartmediaapp" -> R.drawable.ic_movie
+    "com.sony.dtv.osat.music" -> R.drawable.ic_music
+    "com.sony.dtv.timers" -> R.drawable.ic_clock
+    "com.sony.dtv.airplayapp" -> R.drawable.ic_airplay
+    "com.sony.dtv.tvx", "com.youview.poa", "com.sony.dtv.youview" -> R.drawable.ic_tv
     "com.vewd.core.browser" -> R.drawable.ic_language
     "com.cxinventor.file.explorer" -> R.drawable.ic_folder
     "com.google.android.play.games" -> R.drawable.ic_game

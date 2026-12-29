@@ -80,6 +80,9 @@ import io.kud.tutti.ui.remote.ConnAction
 sealed interface Screen {
     data object Remote : Screen
 
+    /** The remote layout and dock editor, pushed onto the stack so Done/Cancel return to its caller. */
+    data object LayoutEditor : Screen
+
     data object Scenes : Screen
 
     /** Null id: a new scene. */
@@ -125,6 +128,7 @@ sealed interface Screen {
 internal object ScreenKey {
     fun of(screen: Screen): String = when (screen) {
         Screen.Remote -> "remote"
+        Screen.LayoutEditor -> "layout-editor"
         Screen.Scenes -> "scenes"
         is Screen.SceneEditor -> "scene:" + screen.sceneId.orEmpty()
         Screen.Settings -> "settings"
@@ -144,6 +148,7 @@ internal object ScreenKey {
     /** Null for a key this version does not know. */
     fun screen(key: String): Screen? = when {
         key == "remote" -> Screen.Remote
+        key == "layout-editor" -> Screen.LayoutEditor
         key == "scenes" -> Screen.Scenes
         key.startsWith("scene:") -> Screen.SceneEditor(key.removePrefix("scene:").ifEmpty { null })
         key == "settings" -> Screen.Settings
@@ -191,8 +196,6 @@ fun TuttiApp(
     onWhatsNewAsked: () -> Unit = {},
 ) {
     val stack = rememberSaveable(saver = StackSaver) { mutableStateListOf<Screen>(Screen.Remote) }
-    // The remote's edit mode is a state of the remote screen, not a screen of its own.
-    var editingLayout by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -208,6 +211,7 @@ fun TuttiApp(
     /** Back to the remote, whatever is open. */
     fun home() {
         forward = false
+        controller.commitLayoutEdit()
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
@@ -255,7 +259,13 @@ fun TuttiApp(
                         messages.show(event.sceneName?.let { resources.getString(R.string.scene_undone, it) } ?: resources.getString(R.string.scene_undone_generic))
                     }
                 }
-                TuttiEvent.VolumeLimit -> haptics.bump()
+                is TuttiEvent.VolumeLimit -> {
+                    haptics.bump()
+                    if (event.cecCapBlocked) {
+                        val text = resources.getString(R.string.volume_cec_cap_blocked)
+                        if (messages.current?.text != text) messages.show(text)
+                    }
+                }
                 is TuttiEvent.ActionFailed -> problems.report(resources.getString(if (event.keyRefused) R.string.error_key_refused else R.string.error_action_failed), event.detail)
                 is TuttiEvent.KeyNotSent -> {
                     // The press's own click already played: a dropped key gets the reject, and nothing
@@ -353,7 +363,7 @@ fun TuttiApp(
     val updateCue = io.kud.tutti.ui.about.rememberUpdateCue()
     var updateSheet by rememberSaveable { mutableStateOf(false) }
     val onRemote by rememberUpdatedState(stack.last() == Screen.Remote)
-    val editingNow by rememberUpdatedState(editingLayout)
+    val editingNow by rememberUpdatedState(stack.last() == Screen.LayoutEditor)
     io.kud.tutti.ui.about.UpdateCheckEffect(onRemote = { onRemote }, editing = { editingNow }, onInstall = { updateSheet = true })
 
     // What's new (docs/design.md, "What's new"): once after an update, a quiet message on the plain
@@ -420,11 +430,15 @@ fun TuttiApp(
                                     if (step == ConnAction.PAIR_TV) controller.resetPairing()
                                     pushAll(SettingsRoutes.connectionStep(step))
                                 },
-                                editing = editingLayout,
-                                onEditingChange = { editingLayout = it },
+                                onEditLayout = { push(Screen.LayoutEditor) },
                                 update = updateCue.newer,
                                 updateNotice = updateCue.notice,
                                 onUpdate = { updateSheet = true },
+                            )
+                            Screen.LayoutEditor -> io.kud.tutti.ui.remote.LayoutEditorScreen(
+                                state = state,
+                                controller = controller,
+                                onClose = ::pop,
                             )
                             Screen.Scenes -> ScenesScreen(
                                 state = state,
@@ -441,17 +455,13 @@ fun TuttiApp(
                             Screen.Settings -> SettingsScreen(
                                 state = state,
                                 onBack = ::pop,
-                                onOpen = { category ->
-                                    SettingsRoutes.category(category)?.let(::push) ?: run {
-                                        editingLayout = true
-                                        home()
-                                    }
-                                },
+                                onOpen = { category -> push(SettingsRoutes.category(category)) },
                                 onTile = { push(SettingsRoutes.tile(it, hasTv = state.devices.tv != null, hasBar = state.devices.bar != null)) },
                                 onDashAction = { action ->
                                     if (action == DashAction.PAIR_TV) controller.resetPairing()
                                     push(SettingsRoutes.dashAction(action))
                                 },
+                                hasUpdate = updateCue.newer != null,
                             )
                             is Screen.SettingsPage -> SettingsPageScreen(
                                 category = screen.category,

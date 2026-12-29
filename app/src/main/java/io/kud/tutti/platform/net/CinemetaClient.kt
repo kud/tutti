@@ -1,5 +1,6 @@
 package io.kud.tutti.platform.net
 
+import android.os.SystemClock
 import android.util.LruCache
 import io.kud.tutti.protocol.details.Cinemeta
 import io.kud.tutti.protocol.details.CinemetaMeta
@@ -8,7 +9,9 @@ import io.kud.tutti.protocol.details.DetailsRequest
 import io.kud.tutti.protocol.details.TitleDetails
 import io.kud.tutti.protocol.privacy.NonFreeFeature
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
@@ -34,40 +37,78 @@ internal object CinemetaClient {
             .build()
     }
 
+    private sealed interface FetchResult {
+        data class Found(val meta: CinemetaMeta) : FetchResult
+        data object NotFound : FetchResult
+        data object Transient : FetchResult
+    }
+
     private val metas = LruCache<String, CinemetaMeta>(8)
 
-    /** Ids that found nothing this process: not asked again until it restarts. */
-    private val failed = LruCache<String, Boolean>(32)
+    /** Ids that failed recently: holds elapsedRealtime until which we skip retrying. */
+    private val failedUntil = LruCache<String, Long>(32)
 
     fun cached(request: DetailsRequest): TitleDetails? = if (!NonFreeGate.allows(NonFreeFeature.TITLE_DETAILS)) null else metas.get(request.id)?.let { TitleDetails.of(it, request.episode) }
 
     suspend fun load(request: DetailsRequest): TitleDetails? {
         if (!NonFreeGate.allows(NonFreeFeature.TITLE_DETAILS)) return null
         metas.get(request.id)?.let { return TitleDetails.of(it, request.episode) }
-        if (failed.get(request.id) != null) return null
-        val meta = withContext(Dispatchers.IO) {
-            request.types.firstNotNullOfOrNull { type -> runCatching { fetch(type, request.id) }.getOrNull() }
+        val blockedUntil = failedUntil.get(request.id)
+        if (blockedUntil != null && SystemClock.elapsedRealtime() < blockedUntil) return null
+
+        var transientFailure = false
+        var found: CinemetaMeta? = null
+        for (type in request.types) {
+            when (val res = fetchWithRetry(type, request.id)) {
+                is FetchResult.Found -> {
+                    found = res.meta
+                    break
+                }
+                FetchResult.NotFound -> Unit
+                FetchResult.Transient -> transientFailure = true
+            }
         }
-        if (meta == null) {
-            failed.put(request.id, true)
+        if (found == null) {
+            val cooldown = if (transientFailure) TRANSIENT_COOLDOWN_MS else NOT_FOUND_COOLDOWN_MS
+            failedUntil.put(request.id, SystemClock.elapsedRealtime() + cooldown)
             return null
         }
-        metas.put(request.id, meta)
-        return TitleDetails.of(meta, request.episode)
+        failedUntil.remove(request.id)
+        metas.put(request.id, found)
+        return TitleDetails.of(found, request.episode)
     }
 
-    private fun fetch(type: String, id: String): CinemetaMeta? {
-        val request = Request.Builder().url(Cinemeta.url(type, id)).header("Accept", "application/json").build()
-        if (request.url.host != Cinemeta.HOST || !request.url.isHttps) return null
-        val text = http.newCall(request).execute().use { response ->
-            val body = response.body
-            if (response.code != 200) return null
-            if (body.contentLength() > Cinemeta.MAX_BYTES) return null
-            val source = body.source()
-            source.request(Cinemeta.MAX_BYTES + 1L)
-            if (source.buffer.size > Cinemeta.MAX_BYTES) return null
-            source.buffer.readUtf8()
-        }
-        return CinemetaParser.parse(text, id)
+    private suspend fun fetchWithRetry(type: String, id: String): FetchResult {
+        val first = withContext(Dispatchers.IO) { fetch(type, id) }
+        if (first !is FetchResult.Transient) return first
+        delay(RETRY_DELAY_MS)
+        return withContext(Dispatchers.IO) { fetch(type, id) }
     }
+
+    private fun fetch(type: String, id: String): FetchResult {
+        val request = Request.Builder().url(Cinemeta.url(type, id)).header("Accept", "application/json").build()
+        if (request.url.host != Cinemeta.HOST || !request.url.isHttps) return FetchResult.NotFound
+        return try {
+            val text = http.newCall(request).execute().use { response ->
+                val body = response.body
+                if (response.code == 404 || response.code == 410) return FetchResult.NotFound
+                if (response.code != 200) return FetchResult.Transient
+                if (body.contentLength() > Cinemeta.MAX_BYTES) return FetchResult.NotFound
+                val source = body.source()
+                source.request(Cinemeta.MAX_BYTES + 1L)
+                if (source.buffer.size > Cinemeta.MAX_BYTES) return FetchResult.NotFound
+                source.buffer.readUtf8()
+            }
+            val parsed = CinemetaParser.parse(text, id)
+            if (parsed != null) FetchResult.Found(parsed) else FetchResult.NotFound
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            FetchResult.Transient
+        }
+    }
+
+    private const val RETRY_DELAY_MS = 400L
+    private const val TRANSIENT_COOLDOWN_MS = 30_000L
+    private const val NOT_FOUND_COOLDOWN_MS = 5 * 60_000L
 }

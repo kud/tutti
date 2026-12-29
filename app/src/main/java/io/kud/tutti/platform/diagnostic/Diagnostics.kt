@@ -65,6 +65,7 @@ class Diagnostics @Inject constructor(
     private val identities: ClientIdentityStore,
     private val tls: TlsConnector,
     private val tcp: TcpConnector,
+    private val cast: io.kud.tutti.protocol.cast.CastConnector,
     private val discovery: TvDiscovery,
     private val lan: LocalNetworkPermission,
     private val target: dagger.Lazy<io.kud.tutti.controller.TargetController>,
@@ -106,6 +107,7 @@ class Diagnostics @Inject constructor(
                 // Keeps the scrubbed getPlayingContentInfo reply, to copy while an app plays.
                 developer = ui.prefs.developerMode,
                 barHttp = bar?.let { io.kud.tutti.platform.net.OkHttpBarHttpTransport(it.host, lan::require) },
+                cast = cast,
             )
             val environment = environment(targets, remoteIdentity != null)
             val publisher = launch {
@@ -165,6 +167,10 @@ class Diagnostics @Inject constructor(
                 macKnown = ui.devices.tv?.mac != null,
             ),
             "live session" to "remote ${links.tv}, rest ${links.rest}, bar ${links.bar}, voice zoom shown ${yes(ui.voiceZoomAvailable)}",
+            // How long the TV took to answer a field's first edit: what RemoteSession.ACK_MS is tuned on.
+            "tv first echo" to (ui.remote.imeFirstEchoMs?.let { "$it ms" } ?: "none timed"),
+            // Each typing frame both ways, with its counters: what to read when typing fails on a TV.
+            "tv ime wire" to controller.imeWireLines.ifEmpty { listOf("nothing typed this session") }.joinToString("\n  ", prefix = "\n  "),
             // The int5 probe: what the TV sends beside its field's text. The label goes by length only.
             // The kind is int5 read as an Android input type: inferred, reported to be proven (ImeFieldKind).
             "tv text field" to (ui.remote.imeProbe?.let { "int5 ${it.int5}, kind ${ImeFieldKind.of(it.int5)} (inferred), label ${Redact.secret(it.label)}" } ?: "none seen"),

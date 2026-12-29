@@ -2,6 +2,10 @@
 <resources>
     <string name="layout_title">Modifier la télécommande</string>
     <string name="layout_done">OK</string>
+    <string name="layout_discard_title">Abandonner les modifications ?</string>
+    <string name="layout_discard_body">Les changements apportés à la disposition et au dock ne seront pas conservés.</string>
+    <string name="layout_discard_confirm">Abandonner</string>
+    <string name="layout_keep_editing">Continuer</string>
     <string name="layout_entry">Disposition de la télécommande</string>
     <string name="layout_entry_detail">Dock, scènes, côté du pavé, épingles</string>
     <string name="layout_edit_from_pin">Modifier la disposition</string>

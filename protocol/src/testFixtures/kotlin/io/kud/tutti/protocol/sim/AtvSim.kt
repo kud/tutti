@@ -212,6 +212,9 @@ class FakeAtvRemoteTv(
     val taken = CopyOnWriteArrayList<String>()
     val refused = CopyOnWriteArrayList<String>()
 
+    /** Edits taken and keys pressed, in the order they reached the TV ("edit:<text>", "key:<code>"). */
+    val order = CopyOnWriteArrayList<String>()
+
     /** How long the TV takes to echo a batch edit back: 0 answers at once. */
     @Volatile var echoDelayMillis: Long = 0
 
@@ -238,7 +241,10 @@ class FakeAtvRemoteTv(
                 val message = RemoteMessage.ADAPTER.decode(frame)
                 when {
                     message.remote_ping_response != null -> pongs.incrementAndGet()
-                    message.remote_key_inject != null -> keys += message.remote_key_inject
+                    message.remote_key_inject != null -> {
+                        keys += message.remote_key_inject
+                        order += "key:${message.remote_key_inject.key_code.value}"
+                    }
                     message.remote_app_link_launch_request != null -> appLinks += message.remote_app_link_launch_request.app_link
                     message.remote_voice_begin != null -> voiceBegins += message.remote_voice_begin.session_id
                     message.remote_voice_payload != null -> voiceBytes.addAndGet(message.remote_voice_payload.samples.size)
@@ -274,6 +280,7 @@ class FakeAtvRemoteTv(
         }
         field = value
         taken += value
+        order += "edit:$value"
         val echo = echo(value)
         val delay = echoDelayMillis
         if (delay <= 0) {

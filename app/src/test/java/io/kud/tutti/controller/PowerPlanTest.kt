@@ -66,4 +66,14 @@ class PowerPlanTest {
         assertFalse(wakesInstead(power, long = true, remoteReady = false))
         assertFalse(wakesInstead(io.kud.tutti.protocol.atv.V2Key.HOME, long = false, remoteReady = false))
     }
+
+    @Test
+    fun staleRestActiveIsIgnoredOnceRestDrops() {
+        val active = io.kud.tutti.protocol.bravia.PowerStatus.ACTIVE
+        val standby = io.kud.tutti.protocol.bravia.PowerStatus.STANDBY
+        assertEquals(true, tvPoweredFrom(remotePowered = null, restOnline = true, restPower = active))
+        assertEquals(null, tvPoweredFrom(remotePowered = null, restOnline = false, restPower = active))
+        assertEquals(false, tvPoweredFrom(remotePowered = false, restOnline = true, restPower = active))
+        assertEquals(false, tvPoweredFrom(remotePowered = null, restOnline = true, restPower = standby))
+    }
 }

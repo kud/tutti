@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tutti monogram framed for 24dp UI slots (same geometry as ic_launcher_monochrome). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.34"
+        android:scaleY="0.34"
+        android:translateX="-6.36"
+        android:translateY="-6.36">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M49.06,26.25h9.88a9.72,9.72 0,0 1,9.72 9.72v36.06a9.72,9.72 0,0 1,-9.72 9.72h-9.88a9.72,9.72 0,0 1,-9.72 -9.72v-36.06a9.72,9.72 0,0 1,9.72 -9.72zM54,31.68a2.31,2.31 0,1 1,0 4.62a2.31,2.31 0,1 1,0 -4.62zM54,40.08a11.53,11.53 0,1 1,0 23.06a11.53,11.53 0,1 1,0 -23.06zM54,46.18a5.43,5.43 0,1 1,0 10.86a5.43,5.43 0,1 1,0 -10.86zM47.17,70.39h13.66a2.555,2.555 0,0 1,0 5.11h-13.66a2.555,2.555 0,0 1,0 -5.11z" />
+    </group>
+</vector>

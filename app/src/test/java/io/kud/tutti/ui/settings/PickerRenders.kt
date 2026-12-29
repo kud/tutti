@@ -65,11 +65,32 @@ import org.robolectric.annotation.GraphicsMode
 class PickerRenders {
     private val out: File? = System.getenv("TUTTI_RENDERS")?.takeIf { it.isNotBlank() }?.let(::File)
 
+    @Test fun home() = shootContent("settings-home") { _, state ->
+        SettingsScreen(state, onBack = {}, onOpen = {})
+    }
+
     @Test fun display() = shoot("settings-display", SettingsCategory.DISPLAY, Fixture.essentials)
 
-    @Test fun soundbar() = shoot("settings-soundbar", SettingsCategory.SOUNDBAR, Fixture.essentials)
+    @Test fun feedback() = shoot("settings-feedback", SettingsCategory.FEEDBACK, Fixture.essentials)
 
-    private fun shoot(name: String, category: SettingsCategory, state: TuttiUiState) {
+    @Test fun soundbar() = shootContent("settings-soundbar") { controller, state ->
+        BarSettingsScreen(state, controller, onBack = {})
+    }
+
+    @Test fun layoutEditor() = shootContent("layout-editor") { controller, state ->
+        io.kud.tutti.ui.remote.LayoutEditorScreen(state, controller, onClose = {})
+    }
+
+    private fun shoot(name: String, category: SettingsCategory, state: TuttiUiState) =
+        shootContent(name, state) { controller, s ->
+            SettingsPageScreen(category, s, controller, onBack = {}, onOpenDiagnostic = {}, onPair = {}, onAddBar = {}, onOpenTechnical = {})
+        }
+
+    private fun shootContent(
+        name: String,
+        state: TuttiUiState = Fixture.essentials,
+        body: @androidx.compose.runtime.Composable (TuttiController, TuttiUiState) -> Unit,
+    ) {
         val dir = out
         assumeTrue("TUTTI_RENDERS not set", dir != null)
         val (controller, _) = graph()
@@ -79,7 +100,7 @@ class PickerRenders {
                 val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
                 activity.setContent {
                     TuttiTheme(darkTheme = dark, dynamicColor = false) {
-                        SettingsPageScreen(category, state, controller, onBack = {}, onOpenDiagnostic = {}, onPair = {}, onAddBar = {}, onOpenTechnical = {})
+                        body(controller, state)
                     }
                 }
                 repeat(16) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(125)) }

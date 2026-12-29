@@ -76,9 +76,15 @@ data class TargetState(
     /** The computer the TV is showing on its input right now, for the now-showing card's « Contrôler <nom> ». */
     val computerOnInput: TargetDevice? = null,
     val tvLanUp: Boolean = false,
+    /** True when the TV has a Bluetooth pairing and can switch to keyboard/mouse mode. */
+    val tvHasBluetooth: Boolean = false,
+    /** True when the user explicitly switched the TV target to Bluetooth (keyboard & mouse). */
+    val tvBluetoothMode: Boolean = false,
     val hidPhase: HidPhase = HidPhase.STOPPED,
     /** The device the HID connection is up with, if any. */
     val hidConnectedTo: String? = null,
+    /** The device the HID connection is currently connecting to, if any. */
+    val hidConnectingTo: String? = null,
     /** Bluetooth addresses the phone is bonded with, as the HID link lists them (empty while it is stopped). */
     val hidBonded: Set<String> = emptySet(),
     /** The link the target's own keys (D-pad, OK, Back) use right now. */
@@ -93,9 +99,10 @@ data class TargetState(
     internal val list: DeviceList = DeviceList(),
 ) {
     private val targetDevice: Device? get() = target?.let { list[it.id] }
+    private val effectiveTvLanUp: Boolean get() = tvLanUp && !tvBluetoothMode
 
     fun route(v2Key: Int): KeyRoute =
-        Targeting.route(v2Key, targetDevice, tvLanUp, hidConnectedTo != null && hidConnectedTo == target?.id)
+        Targeting.route(v2Key, targetDevice, effectiveTvLanUp, hidConnectedTo != null && hidConnectedTo == target?.id)
 
     fun availability(v2Key: Int): KeyAvailability = route(v2Key).availability
 }
@@ -121,6 +128,10 @@ class TargetController @Inject constructor(
     private val lastComputer = MutableStateFlow<String?>(null)
     private val remoteShown = MutableStateFlow(false)
     private val appForeground = MutableStateFlow(false)
+    /** Set when the user explicitly disconnects Bluetooth; cleared when picking a Bluetooth target again. */
+    private val bluetoothPaused = MutableStateFlow(false)
+    /** Set when the user explicitly switches the TV to Bluetooth keyboard/mouse mode while LAN is up. */
+    private val tvBluetoothMode = MutableStateFlow(false)
     private val hasGyroscope = context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null
 
     private val _foreground = MutableStateFlow(ForegroundLog())
@@ -132,8 +143,8 @@ class TargetController @Inject constructor(
         .map { Triple(it.tv.input, it.links.tv == Link.ONLINE, it.remote.currentApp) }
         .distinctUntilChanged()
 
-    val state: StateFlow<TargetState> = combine(store.deviceList, tvView, choice, hid.state) { list, (input, lanUp, _), c, h ->
-        build(list, input, lanUp, c, h)
+    val state: StateFlow<TargetState> = combine(store.deviceList, tvView, choice, hid.state, tvBluetoothMode) { list, (input, lanUp, _), c, h, tvBt ->
+        build(list, input, lanUp, c, h, tvBt)
     }.stateIn(scope, SharingStarted.Eagerly, TargetState())
 
     init {
@@ -165,10 +176,15 @@ class TargetController @Inject constructor(
         scope.launch {
             controller.sceneTargets.collect { setTarget(it) }
         }
-        // The one HID connection follows Targeting.hidHost, only while the remote is in front.
+        // The one HID connection follows Targeting.hidHost, only while the remote is in front and not paused.
         scope.launch {
-            combine(state, remoteShown, appForeground, lastComputer) { s, shown, fg, last ->
-                if (!shown || !fg) null else Targeting.hidHost(s.list, s.target?.let { s.list[it.id] }, s.tvLanUp, last)?.bluetooth?.address ?: ""
+            combine(state, remoteShown, appForeground, lastComputer, bluetoothPaused) { s, shown, fg, last, paused ->
+                if (!shown || !fg || paused) {
+                    null
+                } else {
+                    val effectiveLanUp = s.tvLanUp && !s.tvBluetoothMode
+                    Targeting.hidHost(s.list, s.target?.let { s.list[it.id] }, effectiveLanUp, last)?.bluetooth?.address ?: ""
+                }
             }.distinctUntilChanged().collect { address ->
                 when (address) {
                     null, "" -> hid.release(HOLDER)
@@ -181,14 +197,19 @@ class TargetController @Inject constructor(
         }
     }
 
-    private fun build(list: DeviceList, input: String?, lanUp: Boolean, c: TargetChoice, h: HidState): TargetState {
+    private fun build(list: DeviceList, input: String?, lanUp: Boolean, c: TargetChoice, h: HidState, tvBt: Boolean): TargetState {
         val connected = h.host?.address?.takeIf { h.phase == HidPhase.CONNECTED }
         val connectedTo = list.devices.firstOrNull { connected != null && it.bluetooth?.address == connected }?.id
-        fun view(d: Device): TargetDevice = TargetDevice(d.id, d.name, d.kind, via(d, lanUp, connectedTo), d.shownOn?.hdmiInput)
+        val connecting = h.host?.address?.takeIf { h.phase == HidPhase.CONNECTING || h.phase == HidPhase.REGISTERING }
+        val connectingTo = list.devices.firstOrNull { connecting != null && it.bluetooth?.address == connecting }?.id
+        val tvHasBt = list.tv?.bluetooth != null
         val target = Targeting.current(c, input, list)
+        val tvBtActive = tvBt && tvHasBt && target?.kind == DeviceKind.TV
+        val effectiveLanUp = lanUp && !tvBtActive
+        fun view(d: Device): TargetDevice = TargetDevice(d.id, d.name, d.kind, via(d, effectiveLanUp, connectedTo), d.shownOn?.hdmiInput)
         val link = when {
             target == null -> RemoteLink.NONE
-            else -> HidRoute.link(target.kind.hidTarget ?: return@build TargetState(list = list), lanUp, connectedTo == target.id)
+            else -> HidRoute.link(target.kind.hidTarget ?: return@build TargetState(list = list), effectiveLanUp, connectedTo == target.id)
         }
         val targets = Targeting.targets(list).map(::view)
         return TargetState(
@@ -198,8 +219,11 @@ class TargetController @Inject constructor(
             manual = c.manual != null && target?.id == c.manual,
             computerOnInput = Targeting.computerOnInput(input, list)?.let(::view),
             tvLanUp = lanUp,
+            tvHasBluetooth = tvHasBt,
+            tvBluetoothMode = tvBtActive,
             hidPhase = h.phase,
             hidConnectedTo = connectedTo,
+            hidConnectingTo = connectingTo,
             hidBonded = h.bonded.mapTo(mutableSetOf()) { it.address },
             link = link,
             gyroPossible = HidRoute.gyroPossible(link, hasGyroscope),
@@ -245,7 +269,70 @@ class TargetController @Inject constructor(
 
     /** A hand-picked target, holding until the TV's input changes. Null goes back to following the TV. */
     fun setTarget(id: String?) {
+        tvBluetoothMode.value = false
         choice.value = if (id == null) TargetChoice() else TargetChoice(id, controller.state.value.tv.input)
+        val device = id?.let { state.value.list[it] }
+        val btAddr = device?.bluetooth?.address
+        if (btAddr != null && (device.kind == DeviceKind.COMPUTER || !state.value.tvLanUp)) {
+            bluetoothPaused.value = false
+            if (remoteShown.value && appForeground.value) {
+                hid.acquire(HOLDER)
+                hid.retry(btAddr)
+            }
+        }
+    }
+
+    /** Switches the TV target to Bluetooth (keyboard & mouse) even while the TV's LAN is online. */
+    fun setTvBluetoothMode(enabled: Boolean) {
+        val tv = state.value.list.tv ?: return
+        val btAddr = tv.bluetooth?.address
+        if (enabled && btAddr != null) {
+            choice.value = TargetChoice(tv.id, controller.state.value.tv.input)
+            tvBluetoothMode.value = true
+            bluetoothPaused.value = false
+            if (remoteShown.value && appForeground.value) {
+                hid.acquire(HOLDER)
+                hid.retry(btAddr)
+            }
+        } else {
+            tvBluetoothMode.value = false
+        }
+    }
+
+    /** Retries the Bluetooth HID connection for the active Bluetooth host right away. */
+    fun reconnectBluetooth() {
+        val s = state.value
+        val effectiveLanUp = s.tvLanUp && !s.tvBluetoothMode
+        val host = Targeting.hidHost(s.list, s.target?.let { s.list[it.id] }, effectiveLanUp, lastComputer.value) ?: return
+        val addr = host.bluetooth?.address ?: return
+        bluetoothPaused.value = false
+        if (remoteShown.value && appForeground.value) {
+            hid.acquire(HOLDER)
+            hid.retry(addr)
+        }
+    }
+
+    /**
+     * Disconnects Bluetooth HID and releases the role until the user picks a Bluetooth target
+     * again. If [id] is currently targeted and a TV exists, returns the remote to the TV over LAN.
+     */
+    fun disconnectBluetooth(id: String? = null) {
+        tvBluetoothMode.value = false
+        bluetoothPaused.value = true
+        hid.disconnect()
+        hid.release(HOLDER)
+        val s = state.value
+        val tvId = s.list.tv?.id
+        if (tvId != null && (id == null || s.target?.id == id || id == TV_BLUETOOTH_ROW_ID) && s.target?.id != tvId) {
+            choice.value = TargetChoice(tvId, controller.state.value.tv.input)
+        }
+    }
+
+    /** Connects to an already-bonded Bluetooth host from Settings (e.g. pairing the TV in one tap). */
+    fun connectHost(address: String) {
+        bluetoothPaused.value = false
+        hid.acquire(SETTINGS)
+        hid.retry(address)
     }
 
     /**
@@ -394,6 +481,11 @@ class TargetController @Inject constructor(
         if (hidLive) hid.click(button)
     }
 
+    /** Holds or releases mouse buttons ([io.kud.tutti.protocol.hid.MouseButton]) for press-and-drag. */
+    fun setMouseButtons(buttons: Int) {
+        if (hidLive) hid.setMouseButtons(buttons)
+    }
+
     // endregion
 
     // region settings › devices
@@ -426,8 +518,9 @@ class TargetController @Inject constructor(
     /** "Pair again": point the HID connection at this device now (the role held by Settings meanwhile). */
     fun pairAgain(id: String) {
         val address = state.value.list[id]?.bluetooth?.address ?: return
+        bluetoothPaused.value = false
         hid.acquire(SETTINGS)
-        hid.hold(address)
+        hid.retry(address)
     }
 
     /** Settings › Devices left: give the role back unless the remote holds it. */
@@ -483,9 +576,10 @@ class TargetController @Inject constructor(
 
     // endregion
 
-    private companion object {
+    internal companion object {
         const val TAG = "tutti-target"
         const val HOLDER = "remote"
         const val SETTINGS = "settings-devices"
+        const val TV_BLUETOOTH_ROW_ID = "tv-bluetooth"
     }
 }

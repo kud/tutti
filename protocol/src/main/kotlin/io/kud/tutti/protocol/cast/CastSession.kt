@@ -60,20 +60,29 @@ class CastSession(
     private val onReading: (CastReading) -> Unit = {},
     /** Lines for developer mode's event log ([CastLogLines]): states and presence, never viewing data. */
     private val onEvent: (String) -> Unit = {},
+    /** Fires once after device auth succeeds and the first RECEIVER_STATUS arrives, never on cancel. */
+    private val onReady: () -> Unit = {},
 ) {
     private val decoder = CastFrameDecoder()
     private val reducer = CastStatusReducer()
     private val sendLock = Mutex()
     private val requestId = java.util.concurrent.atomic.AtomicInteger()
-    private var verified = false
+    @Volatile private var verified = false
+    @Volatile private var readyFired = false
     @Volatile private var app: CastApp? = null
 
-    /** Set by a media status that said nothing either way: ask again on the next heartbeat, not the next refresh. */
-    @Volatile private var askSoon = false
+    /** Bounded quick re-asks (every heartbeat) while an active media app is still buffering or silent. */
+    @Volatile private var quickAsksLeft = 0
+
+    /** Consecutive media GET_STATUS polls with no MEDIA message back; past threshold, re-CONNECT the transport. */
+    @Volatile private var unansweredMediaPolls = 0
     private var lastReport: CastReport? = null
 
     /** The last media line logged: an unchanged status every refresh is not news. */
     private var lastMediaLine: String? = null
+
+    /** The last receiver app summary logged: avoids repeating identical status on every refresh. */
+    private var lastReceiverSummary: String? = null
 
     /** Whether "asking the receiver again" is already in the log since the last app change. */
     @Volatile private var askLogged = false
@@ -109,6 +118,24 @@ class CastSession(
     /** Sets the active tracks of the item in front (Say again's captions, and putting them back). */
     suspend fun setActiveTracks(ids: List<Long>): CastSpeedResult =
         command(CastSayAgain::classify) { session, id -> CastSayAgain.tracksRequest(session, id, ids) }
+
+    /**
+     * Nudges the receiver (and the active media app, if any) immediately — e.g. when Remote v2 sees
+     * a new foreground app or the user presses Play/OK or opens Playback. Re-opens the virtual
+     * transport if previous polls went unanswered.
+     */
+    suspend fun refreshNow() {
+        if (!verified) return
+        try {
+            val target = app
+            if (target != null) pollMedia(target)
+            receiverStatus()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // The read loop owns socket close and recovery.
+        }
+    }
 
     /**
      * Sends one media command to the app whose status we follow, naming its media session, after
@@ -149,15 +176,16 @@ class CastSession(
                 try {
                     send(text(RECEIVER, CastNamespaces.HEARTBEAT, """{"type":"PING"}"""))
                     sinceRefresh += heartbeatMillis
-                    if (sinceRefresh >= refreshMillis || askSoon) {
+                    val target = app
+                    val quickDue = target != null && quickAsksLeft > 0
+                    if (sinceRefresh >= refreshMillis || quickDue) {
                         sinceRefresh = 0
-                        askSoon = false
+                        if (quickDue) quickAsksLeft = (quickAsksLeft - 1).coerceAtLeast(0)
                         // No app known: a receiver status pushed while we weren't listening, or a
                         // transport that closed under an app still in front, would otherwise leave
                         // the session deaf until it drops.
-                        val target = app
                         if (target != null) {
-                            mediaStatus(target)
+                            pollMedia(target)
                             // The app in front can change without the receiver telling us: an app
                             // opened from the TV's own remote is not always pushed to a sender that
                             // only listens, and a known app's status then keeps reading its old
@@ -212,6 +240,7 @@ class CastSession(
                 is CastAuthResult.Failed -> CastEnd.Untrusted(r.reason)
                 CastAuthResult.Verified -> {
                     verified = true
+                    onEvent(CastLogLines.verified())
                     send(text(RECEIVER, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""))
                     receiverStatus()
                     null
@@ -225,6 +254,7 @@ class CastSession(
             }
             CastNamespaces.RECEIVER -> if (CastStatusParser.type(payload) == "RECEIVER_STATUS") onReceiverStatus(payload)
             CastNamespaces.MEDIA -> if (m.source_id == app?.transportId) {
+                unansweredMediaPolls = 0
                 pending?.let { ask -> ask.classify(payload)?.let(ask.answer::complete) }
                 if (CastStatusParser.type(payload) != "MEDIA_STATUS") return null
                 CastSpeed.mediaSessionId(payload)?.let {
@@ -240,8 +270,11 @@ class CastSession(
                     lastMediaLine = line
                     onEvent(line)
                 }
-                // One quick re-ask per gap: a status that keeps saying nothing waits for the refresh.
-                if (report == CastReport.Unknown && lastReport != CastReport.Unknown) askSoon = true
+                when (report) {
+                    is CastReport.Playing -> quickAsksLeft = 0
+                    CastReport.Unknown -> if (lastReport != CastReport.Unknown) quickAsksLeft = maxOf(quickAsksLeft, QUICK_ASKS_ON_GAP)
+                    CastReport.Stopped -> quickAsksLeft = 0
+                }
                 lastReport = report
                 onReport(report)
             }
@@ -251,6 +284,8 @@ class CastSession(
                 mediaSessionId = null
                 tracks = CastTracks()
                 lastMediaLine = null
+                unansweredMediaPolls = 0
+                quickAsksLeft = 0
                 reducer.reset()
                 lastReport = CastReport.Unknown
                 onReport(CastReport.Unknown)
@@ -264,15 +299,26 @@ class CastSession(
     }
 
     private suspend fun onReceiverStatus(payload: kotlinx.serialization.json.JsonObject) {
+        if (!readyFired) {
+            readyFired = true
+            onReady()
+        }
+        val summary = CastStatusParser.appsSummary(payload)
+        if (summary != lastReceiverSummary) {
+            lastReceiverSummary = summary
+            onEvent(CastLogLines.receiverApps(summary))
+        }
         val next = CastStatusParser.mediaApp(payload)
         val current = app
-        if (next?.transportId == current?.transportId) return
+        if (next?.transportId == current?.transportId && next?.sessionId == current?.sessionId) return
         onEvent(CastLogLines.app(current, next))
         app = next
         mediaSessionId = null
         tracks = CastTracks()
         lastMediaLine = null
         askLogged = false
+        unansweredMediaPolls = 0
+        quickAsksLeft = if (next != null) QUICK_ASKS_ON_START else 0
         reducer.reset()
         // Another media app in front ends the item. The same app on a new transport says nothing yet,
         // and so does no media app at all: receivers drop and relist apps around a reload, and a real
@@ -283,8 +329,19 @@ class CastSession(
         onReport(report)
         if (next != null) {
             send(text(next.transportId, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""))
-            mediaStatus(next)
+            pollMedia(next)
         }
+    }
+
+    private suspend fun pollMedia(target: CastApp) {
+        if (unansweredMediaPolls >= RECONNECT_TRANSPORT_AFTER) {
+            // Google TV's MediaShell can drop a sender's virtual transport without sending CLOSE;
+            // re-sending CONNECT revives GET_STATUS without tearing down the whole TLS session.
+            unansweredMediaPolls = 0
+            send(text(target.transportId, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""))
+        }
+        unansweredMediaPolls++
+        mediaStatus(target)
     }
 
     private fun CastReport.withApp(appId: String?): CastReport =
@@ -307,5 +364,8 @@ class CastSession(
         const val RECEIVER = "receiver-0"
         const val HEARTBEAT_MS = 5_000L
         const val REFRESH_MS = 15_000L
+        private const val QUICK_ASKS_ON_START = 3
+        private const val QUICK_ASKS_ON_GAP = 2
+        private const val RECONNECT_TRANSPORT_AFTER = 2
     }
 }

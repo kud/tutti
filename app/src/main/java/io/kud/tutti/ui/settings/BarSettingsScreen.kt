@@ -17,27 +17,33 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
-import io.kud.tutti.ui.common.SettingsRow
 import io.kud.tutti.controller.TuttiController
 import io.kud.tutti.controller.TuttiUiState
 import io.kud.tutti.protocol.theatre.FeatureKind
 import io.kud.tutti.protocol.theatre.TheatreFeature
-import io.kud.tutti.ui.common.barValueLabel
+import io.kud.tutti.ui.common.LabeledSlider
 import io.kud.tutti.ui.common.OptionsRow
-import io.kud.tutti.ui.common.LocalRowSurface
 import io.kud.tutti.ui.common.SettingsGroup
+import io.kud.tutti.ui.common.SettingsRow
 import io.kud.tutti.ui.common.SwitchRow
+import io.kud.tutti.ui.common.barValueLabel
 import io.kud.tutti.ui.common.featureLabel
 import io.kud.tutti.ui.common.openBraviaConnect
-import io.kud.tutti.ui.remote.LevelSlider
+import io.kud.tutti.ui.common.rememberHaptics
+import io.kud.tutti.ui.common.signedLevel
 import io.kud.tutti.ui.remote.barReason
 import io.kud.tutti.ui.remote.choiceLabel
+import kotlin.math.roundToInt
 
 /**
  * Settings › Soundbar: the bar's system settings over TCP 33336 (HDMI, standby, Bluetooth, updates,
@@ -103,11 +109,7 @@ fun BarSettingsScreen(state: TuttiUiState, controller: TuttiController, onBack: 
                             }
                             feature.kind is FeatureKind.Toggle -> Toggle(state, controller, feature)
                             feature.kind is FeatureKind.Choice -> Choice(state, controller, feature)
-                            feature.kind is FeatureKind.Level -> Column(
-                                Modifier.fillMaxWidth().background(LocalRowSurface.current).padding(horizontal = 16.dp, vertical = 12.dp),
-                            ) {
-                                LevelSlider(state, feature, onLevel = { controller.setBarLevel(feature, it) })
-                            }
+                            feature.kind is FeatureKind.Level -> BarLevelRow(state, feature, onLevel = { controller.setBarLevel(feature, it) })
                             else -> Info(state, feature)
                         }
                     }
@@ -184,6 +186,34 @@ private fun Info(state: TuttiUiState, feature: TheatreFeature) {
         title = stringResource(featureLabel(feature)),
         detail = state.bar.value(feature)?.let { barValueLabel(feature, it) },
         notice = reason,
+    )
+}
+
+@Composable
+private fun BarLevelRow(state: TuttiUiState, feature: TheatreFeature, onLevel: (Int) -> Unit) {
+    val kind = feature.kind as? FeatureKind.Level ?: return
+    val haptics = rememberHaptics()
+    val reason = barReason(state, feature)
+    val current = state.bar.level(feature) ?: 0
+    var dragging by remember(feature.key) { mutableStateOf<Float?>(null) }
+    val shown = dragging ?: current.toFloat()
+    LabeledSlider(
+        label = stringResource(featureLabel(feature)),
+        value = shown,
+        valueRange = kind.min.toFloat()..kind.max.toFloat(),
+        valueText = signedLevel(shown.roundToInt()),
+        onValueChange = {
+            if (it.roundToInt() != shown.roundToInt()) haptics.tick()
+            dragging = it
+        },
+        onValueChangeFinished = {
+            dragging?.let { onLevel(it.roundToInt()) }
+            dragging = null
+        },
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        steps = (kind.max - kind.min - 1).coerceAtLeast(0),
+        reason = reason,
+        titleStyle = MaterialTheme.typography.bodyLarge,
     )
 }
 

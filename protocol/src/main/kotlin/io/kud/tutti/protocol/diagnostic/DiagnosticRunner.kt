@@ -14,6 +14,17 @@ import io.kud.tutti.protocol.bravia.BraviaResult
 import io.kud.tutti.protocol.bravia.BraviaService
 import io.kud.tutti.protocol.bravia.BraviaTransport
 import io.kud.tutti.protocol.bravia.JsonRpc
+import io.kud.tutti.protocol.cast.CastAuthResult
+import io.kud.tutti.protocol.cast.CastConnection
+import io.kud.tutti.protocol.cast.CastConnector
+import io.kud.tutti.protocol.cast.CastDeviceAuth
+import io.kud.tutti.protocol.cast.CastFrameDecoder
+import io.kud.tutti.protocol.cast.CastFraming
+import io.kud.tutti.protocol.cast.CastNamespaces
+import io.kud.tutti.protocol.cast.CastRoots
+import io.kud.tutti.protocol.cast.CastSession
+import io.kud.tutti.protocol.cast.CastStatusParser
+import io.kud.tutti.protocol.cast.CastStatusReducer
 import io.kud.tutti.protocol.net.CertificatePin
 import io.kud.tutti.protocol.net.ClientIdentity
 import io.kud.tutti.protocol.net.Connection
@@ -47,10 +58,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import java.io.IOException
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
 
 /** What the app knows before probing. Hosts and secrets go into the scrub list, never the report. */
@@ -102,6 +117,14 @@ class DiagnosticRunner(
     private val developer: Boolean = false,
     /** The bar's HTTP 54545 plane, read-only; null skips its step. */
     private val barHttp: BarHttpTransport? = null,
+    /** The TV's Google Cast port 8009 plane, read-only; null skips its steps. */
+    private val cast: CastConnector? = null,
+    /** Wall clock for certificate validity checks (Cast device auth). */
+    private val wallClock: () -> Long = System::currentTimeMillis,
+    /** Trust anchors for Cast device auth; tests inject synthetic roots. */
+    private val castRoots: List<X509Certificate> = CastRoots.all,
+    /** Nonce generator for Cast device auth; tests inject a deterministic nonce. */
+    private val castNonce: () -> ByteArray = { ByteArray(CastDeviceAuth.NONCE_BYTES).also { SecureRandom().nextBytes(it) } },
 ) {
     private val mutableSteps = MutableStateFlow(DiagnosticSteps.initial())
     val steps: StateFlow<List<StepResult>> = mutableSteps.asStateFlow()
@@ -115,6 +138,8 @@ class DiagnosticRunner(
 
     suspend fun run() {
         mutableSteps.value = DiagnosticSteps.initial()
+        // Static status, zero network: mark right away so a report copied mid-run never shows it PENDING.
+        skip(DiagnosticSteps.CLOUD, cloudNote)
         runDiscovery()
         // The bar first: it is quick and needs nothing from the TV, so a slow or stuck TV plane
         // can no longer leave its steps PENDING in a report copied mid-run.
@@ -122,7 +147,7 @@ class DiagnosticRunner(
         runBarHttp()
         runRest()
         runRemote()
-        skip(DiagnosticSteps.CLOUD, cloudNote)
+        runCast()
     }
 
     // region discovery
@@ -193,6 +218,8 @@ class DiagnosticRunner(
             }
         }
 
+        var tvPowerActive = false
+        var soundOutput: String? = null
         for (read in DiagnosticSteps.REST_READS) {
             val caps = client.capabilities
             val service = if (read.anyService) {
@@ -217,8 +244,34 @@ class DiagnosticRunner(
             step(read.id) {
                 val version = caps.version(service, read.method) ?: BraviaClient.DEFAULT_VERSIONS[read.method] ?: "1.0"
                 fact("call", "${service.id}.${read.method}@$version")
-                val params = if (read.target) listOf(buildJsonObject { put("target", "") }) else emptyList()
-                val result = expect(client.call(service, read.method, params))
+                val params = when {
+                    read.target -> listOf(buildJsonObject { put("target", "") })
+                    read.emptyObject -> listOf(buildJsonObject {})
+                    else -> emptyList()
+                }
+                val rawResult = client.call(service, read.method, params)
+                if (rawResult is BraviaResult.Failure && rawResult.error is BraviaError.Rpc) {
+                    val rpc = rawResult.error as BraviaError.Rpc
+                    when {
+                        read.id == "rest.volume" && rpc.code == 500 && soundOutput == "audioSystem" ->
+                            skipStep("external_audio_system", "TV audio is routed to audioSystem; Sony returns RPC 500 here")
+                        read.id == "rest.playing" && rpc.isIllegalState && tvPowerActive ->
+                            skipStep("app_in_front", "TV is active on an app (not a tuner or HDMI input); Sony returns Illegal State")
+                        read.id == "rest.settings_schema" && (rpc.code == 3 || rpc.isUnsupported) ->
+                            skipStep("pro_only", "pro-display API refused (${rpc.code}: ${rpc.message})")
+                    }
+                }
+                val result = expect(rawResult)
+                if (read.id == "rest.power") {
+                    val status = (result.firstOrNull() as? JsonObject)?.get("status") as? JsonPrimitive
+                    tvPowerActive = status?.contentOrNull == "active"
+                } else if (read.id == "rest.sound") {
+                    val entries = result.firstOrNull() as? JsonArray
+                    soundOutput = entries?.asSequence()
+                        ?.mapNotNull { it as? JsonObject }
+                        ?.firstOrNull { (it["target"] as? JsonPrimitive)?.contentOrNull == "outputTerminal" }
+                        ?.let { (it["currentValue"] as? JsonPrimitive)?.contentOrNull }
+                }
                 fact("shape", JsonShape.of(result, scrub, public = read.public))
                 if (developer && read.raw) fact("raw", Redact.text(result.toString(), scrub).take(RAW_MAX))
             }
@@ -364,6 +417,181 @@ class DiagnosticRunner(
         m.remote_set_volume_level?.let { "set_volume_level" },
         m.remote_set_preferred_audio_device?.let { "set_preferred_audio_device" },
     ).ifEmpty { listOf("other") }
+
+    // endregion
+
+    // region Google Cast 8009
+
+    /**
+     * Read-only probe of the TV's Cast receiver (port 8009): TLS, device authentication, receiver
+     * application list, and (when a media app is listed) one media GET_STATUS shape. Never logs
+     * titles, secondary text, artwork URLs, session ids or transport ids.
+     */
+    private suspend fun runCast() {
+        val host = targets.tvHost
+        val castSteps = listOf(DiagnosticSteps.CAST_TLS, DiagnosticSteps.CAST_AUTH, DiagnosticSteps.CAST_STATUS)
+        if (host == null) return castSteps.forEach { skip(it, "no TV configured") }
+        val connector = cast ?: return castSteps.forEach { skip(it, "Cast probe unavailable") }
+
+        var connection: CastConnection? = null
+        try {
+            connection = step(DiagnosticSteps.CAST_TLS) {
+                val conn = connector.connect(host, CastConnector.PORT)
+                fact("port", CastConnector.PORT.toString())
+                fact("peer signature", conn.peerCertificate.sigAlgName)
+                fact("peer valid until", conn.peerCertificate.notAfter.toInstant().toString().take(10))
+                conn
+            }
+            val conn = connection ?: run {
+                skip(DiagnosticSteps.CAST_AUTH, "TLS failed (see cast.tls)")
+                skip(DiagnosticSteps.CAST_STATUS, "TLS failed (see cast.tls)")
+                return
+            }
+            coroutineScope {
+                val inbox = kotlinx.coroutines.channels.Channel<io.kud.tutti.protocol.cast.proto.CastMessage>(
+                    kotlinx.coroutines.channels.Channel.UNLIMITED,
+                )
+                val reader = launch {
+                    val decoder = CastFrameDecoder()
+                    try {
+                        conn.incoming.collect { chunk ->
+                            for (m in decoder.feed(chunk)) inbox.send(m)
+                        }
+                        inbox.close()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        inbox.close(e)
+                    }
+                }
+                try {
+                    val verified = step(DiagnosticSteps.CAST_AUTH) {
+                        val nonce = castNonce()
+                        conn.send(
+                            CastFraming.encode(
+                                CastFraming.binary(
+                                    CastSession.SENDER,
+                                    CastSession.RECEIVER,
+                                    CastDeviceAuth.NAMESPACE,
+                                    CastDeviceAuth.challenge(nonce),
+                                ),
+                            ),
+                        )
+                        var reply: ByteArray? = null
+                        while (reply == null) {
+                            val msg = inbox.receiveCatching().let { r ->
+                                if (r.isSuccess) r.getOrThrow()
+                                else r.exceptionOrNull()?.let { throw it } ?: fail("closed_by_peer", "TV closed Cast socket before device auth reply")
+                            }
+                            if (msg.namespace == CastDeviceAuth.NAMESPACE) {
+                                reply = msg.payload_binary?.toByteArray() ?: fail("malformed", "Cast auth reply had no binary payload")
+                            }
+                        }
+                        when (val result = CastDeviceAuth.verify(reply, conn.peerCertificate, nonce, wallClock(), castRoots)) {
+                            CastAuthResult.Verified -> {
+                                fact("device auth", "verified")
+                                true
+                            }
+                            is CastAuthResult.Failed -> fail(result.reason.name.lowercase(), "Cast device auth failed (${result.reason})")
+                        }
+                    }
+                    if (verified != true) {
+                        skip(DiagnosticSteps.CAST_STATUS, "device auth failed (see cast.auth)")
+                        return@coroutineScope
+                    }
+                    step(DiagnosticSteps.CAST_STATUS) {
+                        conn.send(
+                            CastFraming.encode(
+                                CastFraming.text(CastSession.SENDER, CastSession.RECEIVER, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""),
+                            ),
+                        )
+                        conn.send(
+                            CastFraming.encode(
+                                CastFraming.text(CastSession.SENDER, CastSession.RECEIVER, CastNamespaces.RECEIVER, """{"type":"GET_STATUS","requestId":1}"""),
+                            ),
+                        )
+                        var receiverPayload: JsonObject? = null
+                        while (receiverPayload == null) {
+                            val msg = inbox.receiveCatching().let { r ->
+                                if (r.isSuccess) r.getOrThrow()
+                                else r.exceptionOrNull()?.let { throw it } ?: fail("closed_by_peer", "TV closed Cast socket before RECEIVER_STATUS")
+                            }
+                            val payload = msg.payload_utf8?.let(CastStatusParser::parse) ?: continue
+                            when (msg.namespace) {
+                                CastNamespaces.HEARTBEAT -> if (CastStatusParser.type(payload) == "PING") {
+                                    conn.send(
+                                        CastFraming.encode(
+                                            CastFraming.text(CastSession.SENDER, msg.source_id, CastNamespaces.HEARTBEAT, """{"type":"PONG"}"""),
+                                        ),
+                                    )
+                                }
+                                CastNamespaces.RECEIVER -> if (CastStatusParser.type(payload) == "RECEIVER_STATUS") {
+                                    receiverPayload = payload
+                                }
+                            }
+                        }
+                        fact("apps", CastStatusParser.appsSummary(receiverPayload))
+                        val mediaApp = CastStatusParser.mediaApp(receiverPayload)
+                        fact("media app", mediaApp?.appId ?: "none")
+                        if (mediaApp != null) {
+                            conn.send(
+                                CastFraming.encode(
+                                    CastFraming.text(CastSession.SENDER, mediaApp.transportId, CastNamespaces.CONNECTION, """{"type":"CONNECT","origin":{}}"""),
+                                ),
+                            )
+                            conn.send(
+                                CastFraming.encode(
+                                    CastFraming.text(CastSession.SENDER, mediaApp.transportId, CastNamespaces.MEDIA, """{"type":"GET_STATUS","requestId":2}"""),
+                                ),
+                            )
+                            val mediaPayload = withTimeoutOrNull(CAST_MEDIA_WAIT_MS) {
+                                var found: JsonObject? = null
+                                while (found == null) {
+                                    val r = inbox.receiveCatching()
+                                    if (!r.isSuccess) break
+                                    val msg = r.getOrThrow()
+                                    val payload = msg.payload_utf8?.let(CastStatusParser::parse) ?: continue
+                                    if (msg.namespace == CastNamespaces.HEARTBEAT && CastStatusParser.type(payload) == "PING") {
+                                        conn.send(
+                                            CastFraming.encode(
+                                                CastFraming.text(CastSession.SENDER, msg.source_id, CastNamespaces.HEARTBEAT, """{"type":"PONG"}"""),
+                                            ),
+                                        )
+                                    } else if (msg.namespace == CastNamespaces.MEDIA &&
+                                        msg.source_id == mediaApp.transportId &&
+                                        CastStatusParser.type(payload) == "MEDIA_STATUS"
+                                    ) {
+                                        found = payload
+                                    }
+                                }
+                                found
+                            }
+                            if (mediaPayload == null) {
+                                fact("media status", "no reply within $CAST_MEDIA_WAIT_MS ms")
+                            } else {
+                                val reducer = CastStatusReducer()
+                                val report = reducer.report(mediaPayload, wallClock())
+                                val reading = reducer.lastReading
+                                fact("media entries", CastStatusParser.mediaEntries(mediaPayload).size.toString())
+                                fact("player state", reading?.playerState ?: "none")
+                                fact("has title", yesNo(reducer.lastHadTitle))
+                                fact("has secondary", yesNo(report.nowPlaying?.secondary != null))
+                                fact("has position", yesNo(reading?.currentTime != null))
+                                fact("has duration", yesNo(reading?.duration != null))
+                                fact("has images", yesNo(reducer.lastArtwork?.listed == true))
+                                fact("first image allowed", yesNo(reducer.lastArtwork?.firstAllowed == true))
+                                fact("metadata type", report.nowPlaying?.metadataType?.toString() ?: "none")
+                            }
+                        }
+                    }
+                } finally {
+                    reader.cancel()
+                }
+            }
+        } finally {
+            connection?.close()
+        }
+    }
 
     // endregion
 
@@ -571,6 +799,7 @@ class DiagnosticRunner(
         const val BAR_GAP_MS = 60L
         const val BAR_WIRE_LINES = 50
         const val RAW_MAX = 2_000
+        const val CAST_MEDIA_WAIT_MS = 3_000L
         val UNREACHABLE = setOf("connection_refused", "timeout", "no_route", "unknown_host", "not_lan")
     }
 

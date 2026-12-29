@@ -36,9 +36,6 @@ import io.kud.tutti.quick.lock.keyguardLocked
 import io.kud.tutti.quick.lock.keyguardLockedFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,17 +71,7 @@ import kotlinx.coroutines.withContext
  */
 object QuickNotifications {
     const val CHANNEL_ID = "quick_remote"
-    internal const val NOTIFICATION_ID = 0x5A10
-
-    private val liveFlow = MutableStateFlow(false)
-
-    /** Whether the media-control notification is posted now: the remote session service hosts on it instead of adding a second. */
-    val posted: StateFlow<Boolean> = liveFlow.asStateFlow()
-
-    @Volatile private var lastPosted: Notification? = null
-
-    /** The notification as last posted, for a foreground service that adopts it; null when none is shown. */
-    fun current(): Notification? = lastPosted
+    private const val NOTIFICATION_ID = 0x5A10
 
     /**
      * At least this long between posts, trailing (see [postDelay]). Android sheds
@@ -118,8 +105,6 @@ object QuickNotifications {
                 .collectLatest { card ->
                     if (card == null || !canPost(context)) {
                         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
-                        lastPosted = null
-                        liveFlow.value = false
                         live?.session?.release()
                         live = null
                         return@collectLatest
@@ -160,8 +145,6 @@ object QuickNotifications {
     private fun post(context: Context, notification: Notification) {
         if (!canPost(context)) return
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        lastPosted = notification
-        liveFlow.value = true
     }
 
     /** Runs a button or volume-key command on the process scope, like the receiver does. */

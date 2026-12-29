@@ -3,6 +3,7 @@ package io.kud.tutti.controller
 import io.kud.tutti.protocol.bravia.BraviaResult
 import io.kud.tutti.protocol.bravia.Ircc
 import io.kud.tutti.protocol.bravia.IrccCode
+import io.kud.tutti.protocol.bravia.LedIndicatorStatus
 import io.kud.tutti.protocol.bravia.SystemInfo
 import io.kud.tutti.protocol.bravia.TvSetting
 
@@ -40,6 +41,7 @@ data class TvSettingsAnswers(
     val speaker: TvAnswer<List<TvSetting>> = TvAnswer.Pending,
     val powerSaving: TvAnswer<String?> = TvAnswer.Pending,
     val wol: TvAnswer<Boolean?> = TvAnswer.Pending,
+    val ledIndicator: TvAnswer<LedIndicatorStatus?> = TvAnswer.Pending,
     val ircc: TvAnswer<List<IrccCode>> = TvAnswer.Pending,
     val system: TvAnswer<SystemInfo?> = TvAnswer.Pending,
 )
@@ -58,6 +60,9 @@ object TvSettingsSweep {
         recheck: Boolean,
         outputSettable: Boolean,
         powerSavingSettable: Boolean,
+        ledSettable: Boolean = false,
+        rebootSupported: Boolean = false,
+        terminateAppsSupported: Boolean = false,
     ): TvSettingsState {
         fun <T, R> TvAnswer<T>.pick(previous: R, absent: R, read: (T) -> R): R = when (this) {
             is TvAnswer.Got -> read(value)
@@ -75,6 +80,10 @@ object TvSettingsSweep {
             powerSaving = answers.powerSaving.pick(current.powerSaving, null),
             powerSavingSupported = answers.powerSaving.pick(current.powerSavingSupported, powerSavingSettable) { it != null || powerSavingSettable },
             wol = answers.wol.pick(current.wol, null),
+            ledIndicator = answers.ledIndicator.pick(current.ledIndicator, null) { it?.mode },
+            ledIndicatorSupported = answers.ledIndicator.pick(current.ledIndicatorSupported, ledSettable) { it != null || ledSettable },
+            rebootSupported = rebootSupported,
+            terminateAppsSupported = terminateAppsSupported,
             sleepCode = answers.ircc.pick(current.sleepCode, null) { Ircc.sleepTimerCode(it) },
             ircc = answers.ircc.pick(current.ircc, emptyList()) { Ircc.shortcuts(it) },
             system = answers.system.pick(current.system, null),

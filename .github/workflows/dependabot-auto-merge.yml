@@ -1,10 +1,18 @@
 name: Dependabot auto-merge
 
-# Patch and minor bumps merge themselves once the required CI check passes;
+# Patch and minor bumps merge once the build check passes on the PR head;
 # majors stay open for a manual look.
+#
+# The job merges by itself rather than through `gh pr merge --auto`, for two
+# reasons. It merges only the commit that was built (--match-head-commit), and
+# a merge made with GITHUB_TOKEN fires no `push` run, so main was never built
+# after an auto-merge (kud/tutti#45 left main red unnoticed). workflow_dispatch
+# is the one event GITHUB_TOKEN may start, so the job builds main itself.
 on: pull_request
 
 permissions:
+  actions: write
+  checks: read
   contents: write
   pull-requests: write
 
@@ -12,13 +20,43 @@ jobs:
   auto-merge:
     if: github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - id: meta
         uses: dependabot/fetch-metadata@v3
-      - if: steps.meta.outputs.update-type != 'version-update:semver-major'
-        run: gh pr merge --auto --squash --subject "🏗️ $TITLE (#$NUMBER)" "$URL"
+
+      - name: Wait for the build check
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          CHECK: Test, lint, debug APK
+        run: |
+          for attempt in $(seq 1 80); do
+            state=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs" \
+              -f check_name="$CHECK" \
+              --jq '[.check_runs[] | "\(.status) \(.conclusion // "none")"] | first // "missing none"')
+            case "$state" in
+              "completed success") echo "$CHECK passed on $SHA"; exit 0 ;;
+              completed*)          echo "::error::$CHECK ended as '${state#completed }' on $SHA"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::$CHECK did not finish on $SHA in 40 minutes"
+          exit 1
+
+      - name: Merge the built commit
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
           TITLE: ${{ github.event.pull_request.title }}
           NUMBER: ${{ github.event.pull_request.number }}
           URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --squash --match-head-commit "$SHA" --subject "🏗️ $TITLE (#$NUMBER)" "$URL"
+
+      - name: Build main after the merge
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run android.yml --repo "$GITHUB_REPOSITORY" --ref main

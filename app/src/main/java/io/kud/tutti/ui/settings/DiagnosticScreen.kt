@@ -171,6 +171,7 @@ private fun planeLabel(plane: Plane): String = stringResource(
         Plane.DISCOVERY -> R.string.diagnostic_plane_discovery
         Plane.REST -> R.string.diagnostic_plane_rest
         Plane.REMOTE -> R.string.diagnostic_plane_remote
+        Plane.CAST -> R.string.diagnostic_plane_cast
         Plane.BAR -> R.string.diagnostic_plane_bar
         Plane.BAR_HTTP -> R.string.diagnostic_plane_bar_http
         Plane.CLOUD -> R.string.diagnostic_plane_cloud
@@ -191,6 +192,9 @@ private fun stepLabel(id: String): String {
         DiagnosticSteps.REMOTE_PAIRING_PORT -> stringResource(R.string.diagnostic_step_remote_pairing_port)
         DiagnosticSteps.REMOTE_TLS -> stringResource(R.string.diagnostic_step_remote_tls)
         DiagnosticSteps.REMOTE_SESSION -> stringResource(R.string.diagnostic_step_remote_session)
+        DiagnosticSteps.CAST_TLS -> stringResource(R.string.diagnostic_step_cast_tls)
+        DiagnosticSteps.CAST_AUTH -> stringResource(R.string.diagnostic_step_cast_auth)
+        DiagnosticSteps.CAST_STATUS -> stringResource(R.string.diagnostic_step_cast_status)
         DiagnosticSteps.BAR_CONNECT -> stringResource(R.string.diagnostic_step_bar_connect)
         DiagnosticSteps.BAR_FEATURES -> stringResource(R.string.diagnostic_step_bar_features)
         DiagnosticSteps.BAR_VOICE_ZOOM -> stringResource(R.string.diagnostic_step_bar_voicezoom)

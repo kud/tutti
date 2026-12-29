@@ -12,7 +12,7 @@ class ScreenKeyTest {
     @Test
     fun `every screen survives the round trip`() {
         val screens = listOf(
-            Screen.Remote, Screen.Scenes, Screen.SceneEditor("s-1"), Screen.SceneEditor(null), Screen.Settings,
+            Screen.Remote, Screen.LayoutEditor, Screen.Scenes, Screen.SceneEditor("s-1"), Screen.SceneEditor(null), Screen.Settings,
             *SettingsMenu.pages.map { Screen.SettingsPage(it) }.toTypedArray(),
             Screen.TvSettings, *TvPage.entries.map { Screen.TvSettingsPage(it) }.toTypedArray(),
             Screen.BarSettings, Screen.Diagnostic, Screen.Onboarding(barOnly = true, cancellable = false), Screen.About,
