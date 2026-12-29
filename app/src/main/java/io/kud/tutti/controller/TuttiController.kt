@@ -264,6 +264,7 @@ class TuttiController @Inject constructor(
     /** App launches, optimistic ([LaunchQueue]): what is in flight and the app shown meanwhile. */
     private val launches = MutableStateFlow(LaunchBook())
     private val restart = MutableStateFlow(0)
+    private val planeRestarts = PlaneRestarts()
 
     /**
      * The identity a pinned TV plane presented instead of a trusted one, at most one per plane,
@@ -901,8 +902,8 @@ class TuttiController @Inject constructor(
             }
             coroutineScope {
                 launch { barLoop(devices.bar) }
-                launch { tvRemoteLoop(devices.tv) }
-                launch { tvRestLoop(devices.tv) }
+                launch { planeRestarts.run(io.kud.tutti.protocol.net.PinPlane.REMOTE) { tvRemoteLoop(devices.tv) } }
+                launch { planeRestarts.run(io.kud.tutti.protocol.net.PinPlane.REST) { tvRestLoop(devices.tv) } }
             }
         }
     }
@@ -3946,9 +3947,9 @@ class TuttiController @Inject constructor(
      * Admits each pending identity the moment [io.kud.tutti.protocol.net.AutoTrust] says so: the
      * other plane online to the same host over its own pinned, matching identity, within the
      * window. Same effect as pairing on that plane alone: the new identity first, the previous one
-     * kept as the second, the sessions restarted; and an entry in the identity changes saying it
-     * was admitted automatically and which plane vouched. Runs on one collector, so one admission
-     * at a time. No button, no banner (Erwann, 2026-11-11).
+     * kept as the second, that plane's session restarted ([PlaneRestarts]) and no other; and an
+     * entry in the identity changes saying it was admitted automatically and which plane vouched.
+     * Runs on one collector, so one admission at a time. No button, no banner (Erwann, 2026-11-11).
      */
     private suspend fun autoTrust(offers: Map<io.kud.tutti.protocol.net.PinPlane, TrustOffer>, current: Links) {
         if (offers.isEmpty()) return
@@ -3983,8 +3984,9 @@ class TuttiController @Inject constructor(
                     runCatching { secure.recordPinMismatch(admitted) }
                     pinMismatchList.value = runCatching { secure.pinMismatches() }.getOrDefault(pinMismatchList.value)
                     Log.i(TAG, "pin admitted: ${admitted.line()}")
+                    AppLog.events.record(EventLog.Kind.CONNECTION, "${plane.wire}: new identity admitted, vouched for by ${plane.other().wire}")
                     trustOffers.update { if (it[plane] == offer) it - plane else it }
-                    restart.update { it + 1 }
+                    planeRestarts.restart(plane)
                 }
             }
         }
