@@ -134,6 +134,27 @@ class CastWatcherTest {
     }
 
     @Test
+    fun `a refused connect logs what the phone says about the route, a ready session does not`() = runTest {
+        val connector = FakeConnector(refuse = true)
+        val active = MutableStateFlow<String?>("192.168.0.20")
+        val lines = mutableListOf<String>()
+        val child = TestScope(testScheduler)
+        CastWatcher(
+            connector, child, active, clock = { testScheduler.currentTime }, event = { lines += it },
+            diagnose = { "bound no" },
+            runSession = { _, emit -> emit(CastReport.Playing(playing)); CastEnd.Closed("EOFException") },
+        )
+        runCurrent()
+        assertEquals(1, lines.count { it == "connect failed, lan: bound no" })
+
+        connector.refuse = false
+        advanceTimeBy(CastBackoff.FIRST_MS + 1)
+        assertEquals(2, connector.hosts.size)
+        assertEquals(1, lines.count { it.startsWith("connect failed") })
+        child.cancel()
+    }
+
+    @Test
     fun `an untrusted device is left alone, even across leaving and coming back`() = runTest {
         val connector = FakeConnector()
         val active = MutableStateFlow<String?>("192.168.0.20")

@@ -1,5 +1,6 @@
 package io.kud.tutti.platform.net
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -8,11 +9,13 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.RouteInfo
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
 import io.kud.tutti.protocol.net.BlockedNetworks
 import io.kud.tutti.protocol.net.IpPrefix
+import io.kud.tutti.protocol.net.LanFacts
 import io.kud.tutti.protocol.net.LanLink
 import io.kud.tutti.protocol.net.LanReach
 import io.kud.tutti.protocol.net.LinkShape
@@ -179,6 +182,28 @@ object LanRoute {
         val route = link.route(host)
         record(route.log)
         route.handle?.let { networks[it] }
+    }
+
+    /**
+     * What the phone says about itself and the route to [host], for the line a failed connect
+     * carries. Only reads: the route is not chosen again. Each read is caught on its own, so a
+     * refused one costs one "?".
+     */
+    fun facts(context: Context, host: String): LanFacts {
+        val bound = synchronized(link) { link.routeOf(host)?.let { networks[it] } }
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val power = context.getSystemService(PowerManager::class.java)
+        val activity = context.getSystemService(ActivityManager::class.java)
+        return LanFacts(
+            bound = bound != null,
+            activeIsBound = bound?.let { runCatching { connectivity?.activeNetwork == it }.getOrNull() },
+            boundHasWifi = bound?.let {
+                runCatching { connectivity?.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }.getOrNull()
+            },
+            deviceIdle = runCatching { power?.isDeviceIdleMode }.getOrNull(),
+            powerSave = runCatching { power?.isPowerSaveMode }.getOrNull(),
+            backgroundRestricted = runCatching { activity?.isBackgroundRestricted }.getOrNull(),
+        )
     }
 
     /**
