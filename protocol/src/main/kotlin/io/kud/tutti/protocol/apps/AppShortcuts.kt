@@ -22,5 +22,7 @@ object AppShortcuts {
     private val youtube = setOf("com.google.android.youtube.tv", "com.google.android.youtube")
 
     fun forPackage(packageName: String?): List<AppShortcut> =
-        if (packageName in youtube) AppShortcut.entries.toList() else emptyList()
+        if (isYouTube(packageName)) AppShortcut.entries.toList() else emptyList()
+
+    fun isYouTube(packageName: String?): Boolean = packageName in youtube
 }

@@ -88,6 +88,8 @@
     <string name="card_on_the_bar">Sur la barre</string>
     <string name="card_wake_tv">Allumer la TV</string>
     <string name="card_wake_tv_short">Allumer</string>
+    <string name="card_resume">Reprendre</string>
+    <string name="card_resume_named">Reprendre %1$s</string>
     <string name="system_tv_standby">%1$s en veille</string>
     <string name="key_tv_standby">Non envoyé : la TV est en veille</string>
     <string name="key_waking_tv">Réveil de la TV…</string>

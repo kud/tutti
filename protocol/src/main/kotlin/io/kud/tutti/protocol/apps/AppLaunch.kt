@@ -104,7 +104,7 @@ data class LaunchResult(
             append('\n').append(index + 1).append(". ")
             when (val route = attempt.route) {
                 is LaunchRoute.Rest -> append("rest setActiveApp ").append(route.uri)
-                is LaunchRoute.AppLink -> append("remote app link ").append(route.link)
+                is LaunchRoute.AppLink -> append("remote app link ").append(io.kud.tutti.protocol.resume.ResumePoint.loggable(route.link))
             }
             append(if (attempt.sent) " - sent" else " - not sent")
             if (attempt.sent) append(", foreground ").append(attempt.foreground ?: "unknown")
