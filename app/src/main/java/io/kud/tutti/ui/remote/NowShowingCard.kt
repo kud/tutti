@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.kud.tutti.R
+import io.kud.tutti.protocol.apps.ForegroundName
 import io.kud.tutti.protocol.theatre.TheatreFeature
 import io.kud.tutti.ui.common.AppIcon
 import io.kud.tutti.ui.common.brandColour
