@@ -1,0 +1,1 @@
+New in 0.3.6: Sand and Monochrome themes, a two-column landscape remote, resume where the TV left off on wake, and links kept alive for 5 minutes in the background. Also adds BRAVIA LED/maintenance controls, TV Play Store links, smart app-scene rules, a switch-off badge on Power, a steadier top bar and keyboard card, and no false crash dialog after Android background reclaim.
