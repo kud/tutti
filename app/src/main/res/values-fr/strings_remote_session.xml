@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Libellés provisoires de la notification de service au premier plan. -->
+<resources>
+    <string name="remote_session_channel">Connexion de la télécommande</string>
+    <string name="remote_session_channel_description">Affichée tant que tutti garde votre TV et votre barre prêtes après avoir quitté l’application.</string>
+    <string name="remote_session_title">Toujours connecté</string>
+    <string name="remote_session_text">Votre TV et votre barre restent prêtes quelques minutes.</string>
+    <string name="remote_session_disconnect">Se déconnecter</string>
+</resources>

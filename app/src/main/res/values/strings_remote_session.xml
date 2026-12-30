@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wording of the foreground notification is provisional: to be finalised. -->
+<resources>
+    <string name="remote_session_channel">Remote connection</string>
+    <string name="remote_session_channel_description">Shown while tutti keeps your TV and soundbar ready after you leave the app.</string>
+    <string name="remote_session_title">Still connected</string>
+    <string name="remote_session_text">Your TV and soundbar stay ready for a few minutes.</string>
+    <string name="remote_session_disconnect">Disconnect</string>
+</resources>

@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import android.util.Log
 import dagger.hilt.android.HiltAndroidApp
+import io.kud.tutti.keepalive.AppFront
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.platform.diagnostic.CrashLog
 import io.kud.tutti.platform.sync.SettingsSync
@@ -33,11 +34,12 @@ class TuttiApplication : Application() {
 
     /**
      * Logs when the app goes to the foreground or the background ([ForegroundTracker]), so a link
-     * drop in the event log can be lined up with it. Diagnostics only: nothing reads it back.
+     * drop in the event log can be lined up with it, and tells [AppFront].
      */
     private fun trackForeground() {
         val tracker = ForegroundTracker()
         fun say(line: String?) {
+            AppFront.update(tracker.inFront)
             line ?: return
             Log.i("tutti.app", line)
             AppLog.events.record(EventLog.Kind.CONNECTION, line)

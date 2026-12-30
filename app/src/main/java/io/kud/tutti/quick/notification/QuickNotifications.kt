@@ -36,6 +36,9 @@ import io.kud.tutti.quick.lock.keyguardLocked
 import io.kud.tutti.quick.lock.keyguardLockedFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -61,17 +64,24 @@ import kotlinx.coroutines.withContext
  *   active: by default for as long as the notification shows ([VOLUME_KEYS]).
  *   Android routes keys to the most recent *playing* session, so a phone app
  *   playing its own media takes them back while it plays.
- * - No foreground service. The controller lives in the app process and the
+ * - No foreground service of its own. The controller lives in the app process and the
  *   notification mirrors it; it is not what keeps the connection alive. An
  *   FGS (it would be `connectedDevice` on Android 14+) is also not startable
  *   from the background, which is exactly when the TV tends to turn on.
+ *   For the few minutes after the remote leaves the screen, [io.kud.tutti.keepalive.KeepAliveService]
+ *   borrows this notification ([posted]) rather than adding a second, and hands it back.
  *   Trade-off: if the process dies, the last notification can linger until the
  *   next start reconciles it ([QuickRuntime.start] cancels it while disconnected);
  *   its session dies with the process, so the volume keys go back to the phone.
  */
 object QuickNotifications {
     const val CHANNEL_ID = "quick_remote"
-    private const val NOTIFICATION_ID = 0x5A10
+    internal const val NOTIFICATION_ID = 0x5A10
+
+    private val mutablePosted = MutableStateFlow<Notification?>(null)
+
+    /** The notification as last posted, or null while none is shown. */
+    val posted: StateFlow<Notification?> = mutablePosted.asStateFlow()
 
     /**
      * At least this long between posts, trailing (see [postDelay]). Android sheds
@@ -105,6 +115,7 @@ object QuickNotifications {
                 .collectLatest { card ->
                     if (card == null || !canPost(context)) {
                         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+                        mutablePosted.value = null
                         live?.session?.release()
                         live = null
                         return@collectLatest
@@ -145,6 +156,7 @@ object QuickNotifications {
     private fun post(context: Context, notification: Notification) {
         if (!canPost(context)) return
         NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        mutablePosted.value = notification
     }
 
     /** Runs a button or volume-key command on the process scope, like the receiver does. */

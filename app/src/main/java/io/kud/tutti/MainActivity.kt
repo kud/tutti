@@ -229,6 +229,8 @@ class MainActivity : ComponentActivity() {
         controller.appForeground(false)
         controller.release()
         super.onStop()
+        // After super: the callbacks have now counted this screen as stopped (AppFront).
+        io.kud.tutti.keepalive.KeepAlive.onScreenLeft(this, controller)
     }
 
     /**

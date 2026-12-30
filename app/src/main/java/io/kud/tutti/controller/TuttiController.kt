@@ -4033,7 +4033,7 @@ class TuttiController @Inject constructor(
          * absorbs activity recreation (rotation, theme change) without dropping sockets, while
          * closing background sockets cleanly instead of lingering into Android's background firewall
          * or OEM Doze freezes. Background work (sleep timer, auto-pause, quick controls, active
-         * wake) holds its own [retain] lease for as long as it runs.
+         * wake, [io.kud.tutti.keepalive.KeepAliveService]) holds its own [retain] lease for as long as it runs.
          */
         private const val PAUSE_DEBOUNCE_MS = 2_000L
         private const val MIN_BACKOFF_MS = 1_000L

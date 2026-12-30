@@ -20,7 +20,7 @@
 
 `:app` owns sockets, TLS, HTTP, reconnection and lifecycles; `:protocol` owns bytes and state. Every client exposes a `StateFlow`; every write updates state before the network round trip, so the UI and haptics respond within a frame.
 
-The quick surfaces (tile, widget, notification) read `QuickControls`, a narrow slice of the controller. The notification owns a framework `MediaSession` (no androidx.media dependency) on the process-wide `QuickRuntime` scope: it exists only while the notification shows, carries a remote `VolumeProvider` that routes the phone's volume keys to the bar (or the TV) through the same `QuickControls`, and dies with the process. No foreground service; see design.md, "Notification". Each action holds the sessions open for its own run; it waits for the link (at most `LINK_TIMEOUT_MS`, 4 s) only when the sessions were not running and the tap itself starts them. A tap while sessions are live never waits through a drop: it goes now or not at all, like a key on the remote (Erwann, 2026-11-07; `ControllerQuickControls.waitsForLink`).
+The quick surfaces (tile, widget, notification) read `QuickControls`, a narrow slice of the controller. The notification owns a framework `MediaSession` (no androidx.media dependency) on the process-wide `QuickRuntime` scope: it exists only while the notification shows, carries a remote `VolumeProvider` that routes the phone's volume keys to the bar (or the TV) through the same `QuickControls`, and dies with the process. No foreground service of its own; see design.md, "Notification". Each action holds the sessions open for its own run; it waits for the link (at most `LINK_TIMEOUT_MS`, 4 s) only when the sessions were not running and the tap itself starts them. A tap while sessions are live never waits through a drop: it goes now or not at all, like a key on the remote (Erwann, 2026-11-07; `ControllerQuickControls.waitsForLink`).
 
 ## Protocols
 
@@ -208,6 +208,16 @@ Every socket to the TV and the bar (remote TLS 6466/6467, soundbar TCP 33336, Ca
 - The event log says what happened, as transports and validation only: « network: default now cellular, validated; links kept on lan wifi, unvalidated », « a device rides lan wifi, validated, its subnet covers the device; passed over ethernet, validated (no subnet or route covers the device) », « links dropped: the lan network was lost ». Never an SSID, BSSID, address or handle.
 - Diagnostics for an outage that leaves no other trace (log lines only, nothing decides on them). « network: lan wifi, validated, link properties changed: interface same, addresses changed (2 -> 1), routes same »: counts, never values (`LinkShapes`). « wake: kick: waiting for ip control (+3 more since the last line) »: why the reconnect loops were woken, one line per cause per 30 s (`WakeLog`). On a connect failure of the remote, IP control, the bar or Cast, « lan: bound yes, active is bound yes, bound wifi yes, doze no, power save no, background restricted no » (`LanFacts`). « app: no holder for 2 s, sessions stopped »: the pause after the last screen or control let go, so it is not read as an outage.
 - REST tolerates two missed polls in a row before it reads UNREACHABLE (`PollMisses`); a pin mismatch or refused cookie still stops at once.
+
+## Links out of sight
+
+Android cuts the network of an app that has left the screen: the logs of 2026-12-29 show « blocked for this app by the system » 2 to 3 s after `app: background`. Sockets kept past that only look alive, so by default the sessions pause 2 s after nothing holds them (`TuttiController.PAUSE_DEBOUNCE_MS`), and a blocked network closes them at once. One thing keeps them honest for longer:
+
+- **`KeepAliveService`**, a `connectedDevice` foreground service (tutti plays nothing, so not `mediaPlayback`). `MainActivity` asks for it as it stops, the moment Android still allows it, if a link is up, the network is not blocked and the switch-off timer, which has its own service, is not running. While it runs it holds the sessions with `retain`, like any other holder; the session loops know nothing about it.
+- **It ends** when the app is back in front, after 5 minutes, after 30 s with every link down, on Disconnect, or when the switch-off timer starts (`KeepAlivePolicy`, `:protocol` `net/`, tested). The ordinary pause follows. If Android refuses the start, or grants it after the sessions have paused, nothing is kept and nothing is reopened.
+- **One notification.** While the media controls are posted, theirs is the foreground notification (same id, detached when the service ends, so they stay), with no Disconnect action. Otherwise the service posts its own on the silent `remote_session` channel, with Disconnect. Without the notification permission it runs all the same.
+- **Log**: « keep alive: links kept by a foreground service, on the media controls », « keep alive: ended, kept for 5 min ».
+- **Unverified** on a phone: that Android leaves the network open while this service runs, and how the player looks once its notification is borrowed.
 
 ## The local-network permission (Android 17; built 2026-10-28)
 
