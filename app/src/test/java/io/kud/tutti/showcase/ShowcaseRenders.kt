@@ -3,9 +3,11 @@ package io.kud.tutti.showcase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -343,40 +345,102 @@ internal object Fixture {
     val recents = listOf("app.invented.lumen", "app.invented.tempo", "app.invented.reelclub")
 
     /**
-     * Launcher art for the invented apps, standing where the TV's own icons are cached: a flat
-     * colour and one plain white shape each, drawn here, so no real brand appears.
+     * Launcher art for the invented apps, standing where the TV's own icons are cached: a rich
+     * tonal ground and a crisp geometric emblem each, drawn here, so no real brand appears.
      */
     private val icons: Map<String, String> by lazy {
         val dir = File(RuntimeEnvironment.getApplication().cacheDir, "showcase-icons").apply { mkdirs() }
-        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
-        val stroke = Paint(ink).apply { style = Paint.Style.STROKE; strokeWidth = 18f; strokeCap = Paint.Cap.ROUND }
-        val faces: Map<String, Pair<Long, (Canvas) -> Unit>> = mapOf(
-            "lumen" to (0xFFE59A2F to { c: Canvas -> c.drawCircle(96f, 96f, 40f, ink) }),
-            "reelclub" to (0xFFC0394B to { c: Canvas ->
-                c.drawPath(Path().apply { moveTo(74f, 56f); lineTo(140f, 96f); lineTo(74f, 136f); close() }, ink)
-            }),
-            "harbourfm" to (0xFF1E8582 to { c: Canvas ->
-                c.drawArc(RectF(46f, 46f, 146f, 146f), 200f, 140f, false, stroke)
-                c.drawArc(RectF(72f, 72f, 120f, 120f), 200f, 140f, false, stroke)
-                c.drawCircle(96f, 120f, 12f, ink)
-            }),
-            "pebble" to (0xFF3E9E5F to { c: Canvas -> c.drawOval(RectF(50f, 66f, 142f, 130f), ink) }),
-            "atlas" to (0xFF3F51A8 to { c: Canvas ->
-                for (y in listOf(66f, 96f, 126f)) c.drawLine(58f, y, if (y == 126f) 108f else 134f, y, stroke)
-            }),
-            "tempo" to (0xFFC2448A to { c: Canvas ->
-                for ((x, h) in listOf(66f to 30f, 96f to 52f, 126f to 40f)) c.drawLine(x, 96f - h / 2 - 8f, x, 96f + h / 2 + 8f, stroke)
-            }),
-            "cosy" to (0xFFD8683A to { c: Canvas -> c.drawArc(RectF(52f, 52f, 140f, 140f), 0f, 180f, true, ink) }),
-            "orbit" to (0xFF2C78CC to { c: Canvas ->
-                c.drawCircle(96f, 96f, 44f, Paint(stroke).apply { strokeWidth = 14f })
-                c.drawCircle(130f, 66f, 14f, ink)
-            }),
-            "lantern" to (0xFF2D3955 to { c: Canvas -> c.drawRoundRect(RectF(70f, 56f, 122f, 136f), 18f, 18f, Paint(ink).apply { color = 0xFFF2C14E.toInt() }) }),
+        val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFAF7F2.toInt() }
+        val soft = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x52FAF7F2 }
+        val stroke = Paint(ink).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 14f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val faces: Map<String, Triple<Int, Int, (Canvas) -> Unit>> = mapOf(
+            // Lumen — warm golden aperture / sun disc with subtle halo ring
+            "lumen" to Triple(0xFFF0A93B.toInt(), 0xFFD07A1D.toInt()) { c ->
+                c.drawCircle(96f, 96f, 52f, soft)
+                c.drawCircle(96f, 96f, 34f, ink)
+                c.drawCircle(96f, 96f, 13f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD88424.toInt() })
+            },
+            // Reel Club — cinema film frame with crisp rounded play mark
+            "reelclub" to Triple(0xFFD64556.toInt(), 0xFF9F2235.toInt()) { c ->
+                val frame = Paint(stroke).apply { strokeWidth = 11f; color = 0x66FAF7F2 }
+                c.drawRoundRect(RectF(38f, 48f, 154f, 144f), 20f, 20f, frame)
+                val play = Path().apply {
+                    moveTo(80f, 70f)
+                    lineTo(126f, 96f)
+                    lineTo(80f, 122f)
+                    close()
+                }
+                c.drawPath(play, ink)
+            },
+            // Harbour FM — broadcast tower dot + two clean concentric signal arcs
+            "harbourfm" to Triple(0xFF239E96.toInt(), 0xFF136A69.toInt()) { c ->
+                val wave = Paint(stroke).apply { strokeWidth = 12f }
+                c.drawArc(RectF(42f, 46f, 150f, 154f), 215f, 110f, false, Paint(wave).apply { color = 0x77FAF7F2 })
+                c.drawArc(RectF(66f, 70f, 126f, 130f), 215f, 110f, false, wave)
+                c.drawCircle(96f, 108f, 12f, ink)
+                c.drawLine(96f, 120f, 96f, 146f, wave)
+            },
+            // Pebble Kids — playful stacked stones / cloud smile
+            "pebble" to Triple(0xFF47B36B.toInt(), 0xFF2B8049.toInt()) { c ->
+                c.drawRoundRect(RectF(48f, 96f, 144f, 142f), 23f, 23f, ink)
+                c.drawRoundRect(RectF(64f, 52f, 128f, 88f), 18f, 18f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFAF7F2.toInt() })
+            },
+            // Atlas Docs — clean cartographic globe with meridian & equator
+            "atlas" to Triple(0xFF4E62C4.toInt(), 0xFF2E3C8B.toInt()) { c ->
+                val line = Paint(stroke).apply { strokeWidth = 10f }
+                c.drawCircle(96f, 96f, 48f, line)
+                c.drawOval(RectF(72f, 48f, 120f, 144f), Paint(line).apply { color = 0x88FAF7F2.toInt() })
+                c.drawLine(48f, 96f, 144f, 96f, Paint(line).apply { color = 0x88FAF7F2.toInt() })
+            },
+            // Tempo — balanced 4-bar audio equalizer wave
+            "tempo" to Triple(0xFFD64B98.toInt(), 0xFF9C286C.toInt()) { c ->
+                val bar = Paint(stroke).apply { strokeWidth = 14f }
+                for ((x, h) in listOf(54f to 22f, 82f to 48f, 110f to 36f, 138f to 20f)) {
+                    c.drawLine(x, 96f - h, x, 96f + h, bar)
+                }
+            },
+            // Cosy Kitchen — minimal bowl with two gentle rising steam curves
+            "cosy" to Triple(0xFFE67745.toInt(), 0xFFB84C24.toInt()) { c ->
+                c.drawArc(RectF(48f, 66f, 144f, 150f), 0f, 180f, true, ink)
+                val steam = Paint(stroke).apply { strokeWidth = 9f; color = 0xB3FAF7F2.toInt() }
+                c.drawPath(Path().apply { moveTo(78f, 88f); quadTo(70f, 70f, 80f, 52f) }, steam)
+                c.drawPath(Path().apply { moveTo(114f, 88f); quadTo(106f, 70f, 116f, 52f) }, steam)
+            },
+            // Orbit Sport — clean tilted orbital track with bright satellite dot
+            "orbit" to Triple(0xFF338AE0.toInt(), 0xFF1D5CA8.toInt()) { c ->
+                c.drawCircle(96f, 96f, 20f, ink)
+                c.save()
+                c.rotate(-28f, 96f, 96f)
+                c.drawOval(RectF(36f, 68f, 156f, 124f), Paint(stroke).apply { strokeWidth = 11f; color = 0xCCFAF7F2.toInt() })
+                c.drawCircle(150f, 86f, 11f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF7D166.toInt() })
+                c.restore()
+            },
+            // Lantern — warm glowing evening lantern on midnight indigo
+            "lantern" to Triple(0xFF344366.toInt(), 0xFF1E2740.toInt()) { c ->
+                val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33F5C85B }
+                val amber = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5C85B.toInt() }
+                val cap = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FAF7F2.toInt() }
+                c.drawCircle(96f, 98f, 56f, glow)
+                c.drawRoundRect(RectF(72f, 44f, 120f, 54f), 5f, 5f, cap)
+                c.drawRoundRect(RectF(66f, 58f, 126f, 134f), 22f, 22f, amber)
+                c.drawRoundRect(RectF(80f, 74f, 112f, 118f), 12f, 12f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFFDF5 })
+                c.drawRoundRect(RectF(76f, 138f, 116f, 148f), 5f, 5f, cap)
+            },
         )
         faces.map { (id, face) ->
             val bitmap = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
-            Canvas(bitmap).apply { drawColor(face.first.toInt()); face.second(this) }
+            Canvas(bitmap).apply {
+                val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(0f, 0f, 0f, 192f, face.first, face.second, Shader.TileMode.CLAMP)
+                }
+                drawRect(0f, 0f, 192f, 192f, bg)
+                face.third(this)
+            }
             val file = File(dir, "$id.png")
             file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             "app.invented.$id" to file.path
