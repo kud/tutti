@@ -93,6 +93,8 @@
     <string name="card_on_the_bar">On the bar</string>
     <string name="card_wake_tv">Turn on the TV</string>
     <string name="card_wake_tv_short">Turn on</string>
+    <string name="card_resume">Resume</string>
+    <string name="card_resume_named">Resume %1$s</string>
     <string name="system_tv_standby">%1$s on standby</string>
     <string name="key_tv_standby">Not sent: the TV is on standby</string>
     <string name="key_waking_tv">Waking the TV…</string>

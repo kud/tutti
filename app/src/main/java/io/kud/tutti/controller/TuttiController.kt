@@ -61,6 +61,11 @@ import io.kud.tutti.protocol.net.ReconnectPace
 import io.kud.tutti.protocol.net.Redact
 import io.kud.tutti.protocol.net.other
 import io.kud.tutti.protocol.bravia.TvApp
+import io.kud.tutti.platform.data.ResumeStore
+import io.kud.tutti.protocol.resume.ResumeChange
+import io.kud.tutti.protocol.resume.ResumeLook
+import io.kud.tutti.protocol.resume.ResumePoint
+import io.kud.tutti.protocol.resume.ResumeTracker
 import java.io.File
 import io.kud.tutti.protocol.atv.AtvPairing
 import io.kud.tutti.protocol.atv.AtvRemote
@@ -632,8 +637,96 @@ class TuttiController @Inject constructor(
     /** Where the picture-follows rules stand (holding, paused by hand), for Settings' line. */
     val pictureFollow: StateFlow<PictureFollowState> = mutablePictureFollow
 
+    private val resumeStore = ResumeStore(context)
+    private val resumeKept = MutableStateFlow<ResumePoint?>(null)
+
+    /** Where the TV was when it went off, for the card's "Resume"; null when there is nothing to go back to. */
+    val resumePoint: StateFlow<ResumePoint?> = resumeKept
+    private val resumeLock = Mutex()
+    private var resumeTracker = ResumeTracker()
+
+    private suspend fun resumeLook(look: ResumeLook) = resumeLock.withLock {
+        val (next, change) = resumeTracker.look(look, System.currentTimeMillis())
+        resumeTracker = next
+        when (change) {
+            ResumeChange.None -> Unit
+            is ResumeChange.Keep -> keepResume(change.point)
+            ResumeChange.Drop -> keepResume(null)
+        }
+    }
+
+    private suspend fun keepResume(point: ResumePoint?) {
+        resumeKept.value = point
+        withContext(Dispatchers.IO) { resumeStore.write(point) }
+    }
+
+    /**
+     * The card's "Resume" (Erwann, 2026-12-30): turns the TV on and goes back to the kept app, video
+     * or input. An app goes through [launchApp], which wakes, waits and says what failed.
+     */
+    fun resumeWhereLeft() {
+        val point = resumeKept.value ?: return
+        if (!point.validAt(System.currentTimeMillis())) {
+            scope.launch { keepResume(null) }
+            return
+        }
+        val source = point.source
+        if (source == null) {
+            point.packageName?.let { launchApp(it, destination = point.link) }
+            return
+        }
+        scope.launch {
+            startPower(PowerTarget.TV, on = true)
+            val on = withTimeoutOrNull(WAKE_TIMEOUT_MS) {
+                combine(atv.state, tv, links) { remote, rest, link ->
+                    link.rest == Link.ONLINE && tvPoweredFrom(remote.powered, true, rest.power) == true
+                }.first { it }
+            } != null
+            if (!on) {
+                actionFailed("resume: back to the input", "tv on over IP control not seen in time")
+                return@launch
+            }
+            delay(WAKE_KEY_SETTLE_MS)
+            // Not [switchInput]: its failure names the uri, and a channel's is viewing data.
+            val result = bravia?.setPlayContent(source)
+            if (result is BraviaResult.Ok) tv.update { it.copy(input = source) } else actionFailed("resume: back to the input", outcomeOf(result))
+        }
+    }
+
     init {
         AppLog.events.known = ::knownSecrets
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val stored = withContext(Dispatchers.IO) { resumeStore.read() }
+            if (stored != null) {
+                if (stored.validAt(now)) resumeKept.compareAndSet(null, stored) else keepResume(null)
+            }
+            combine(state, castNowPlaying) { s, cast ->
+                ResumeLook(
+                    powered = tvPoweredFrom(s.remote.powered, s.links.rest == Link.ONLINE, s.tv.power),
+                    foreground = s.remote.currentApp,
+                    source = s.tv.playing?.takeIf { p -> s.links.rest == Link.ONLINE && (p.isTuner || p.isExternalInput) }?.uri,
+                    cast = cast,
+                )
+            }.distinctUntilChanged().collect(::resumeLook)
+        }
+        scope.launch {
+            // Used or not, the point is over once the TV has been on a while; a wake that fails keeps it.
+            state.map { tvPoweredFrom(it.remote.powered, it.links.rest == Link.ONLINE, it.tv.power) }.distinctUntilChanged().collectLatest { on ->
+                if (on == true) {
+                    delay(RESUME_DROP_MS)
+                    keepResume(null)
+                }
+            }
+        }
+        scope.launch {
+            resumeKept.collectLatest { point ->
+                if (point != null) {
+                    delay((point.seenAt + ResumePoint.KEEP_MS - System.currentTimeMillis()).coerceAtLeast(0))
+                    keepResume(null)
+                }
+            }
+        }
         // Each plane's connection changes, for the developer event log.
         scope.launch {
             var before: Links? = null
@@ -3556,6 +3649,10 @@ class TuttiController @Inject constructor(
             activeSceneId.value = null
             store.updateDevices { it.copy(tv = null) }
             tv.value = TvState()
+            resumeLock.withLock {
+                resumeTracker = ResumeTracker()
+                keepResume(null)
+            }
         }
     }
 
@@ -4064,6 +4161,9 @@ class TuttiController @Inject constructor(
         /** The wake's own timeout and the TV's power report after it: past this a woken key is dropped. */
         private const val WAKE_KEY_MS = WAKE_TIMEOUT_MS + POWER_KNOWN_MS
         private const val WAKE_KEY_SETTLE_MS = 500L
+
+        /** How long the TV must have been on before the "Resume" point is forgotten. */
+        private const val RESUME_DROP_MS = 60_000L
         private const val MAX_MACRO_WAIT_MS = 30_000L
         private const val SECRET_ACK_TIMEOUT_MS = 12_000L
         private const val MAX_TV_VOLUME_STEPS = 5

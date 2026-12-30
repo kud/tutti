@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -69,6 +70,9 @@ internal fun NowShowingCard(
     modifier: Modifier = Modifier,
     onWakeTv: () -> Unit = {},
     waking: Boolean = false,
+    /** What "Resume" goes back to, by name, while the TV is off; null without a kept point. */
+    resumeName: String? = null,
+    onResume: () -> Unit = {},
     onOpen: (() -> Unit)? = null,
     /** The tap points the remote at this computer ([CardTap.CONTROL_COMPUTER]): « Contrôler <nom> » instead of playback. */
     controls: String? = null,
@@ -120,6 +124,9 @@ internal fun NowShowingCard(
             val wake: (@Composable () -> Unit)? = when {
                 now is CardShowing.OnTheBar -> {
                     { WakeTvButton(onWakeTv, waking, compact = fit.size != CardSize.FULL) }
+                }
+                resumeName != null && cardOffersResume(now) -> {
+                    { ResumeButton(onResume, resumeName, waking, compact = fit.size != CardSize.FULL) }
                 }
                 onOpen != null && cardOpensPlayback(now) -> {
                     { OpensChevron() }
@@ -324,6 +331,40 @@ private fun WakeTvButton(onClick: () -> Unit, waking: Boolean, compact: Boolean)
         Icon(painterResource(R.drawable.ic_power), contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(if (compact) stringResource(R.string.card_wake_tv_short) else full, maxLines = 1)
+    }
+}
+
+/** Off or silent, the card can offer the way back; the point itself exists only once the TV was seen going off. */
+internal fun cardOffersResume(showing: CardShowing): Boolean = showing is CardShowing.Standby || showing == CardShowing.Offline
+
+/**
+ * What a kept point is called: the app by the name the TV or the catalogue gives it, the input by
+ * its label. Null (no button) for an app or an input nothing can name.
+ */
+internal fun resumeName(point: io.kud.tutti.protocol.resume.ResumePoint?, state: io.kud.tutti.controller.TuttiUiState, channel: String): String? {
+    if (point == null) return null
+    val source = point.source ?: return point.packageName?.let { ForegroundName.of(it, state.apps) }
+    if (source.startsWith("tv")) return channel
+    return state.tv.inputs.firstOrNull { it.uri == source }?.label?.trim()?.ifEmpty { null } ?: inputNameFromUri(source)
+}
+
+/** "HDMI 2" from `extInput:hdmi?port=2`, for a TV asleep that lists no inputs. */
+internal fun inputNameFromUri(uri: String): String? =
+    Regex("^extInput:hdmi\\?port=(\\d+)").find(uri)?.let { "HDMI ${it.groupValues[1]}" }
+
+/** "Resume · YouTube": turns the TV on and goes back to where it was. On the 56 dp line the name alone would crowd the words, so it says "Resume". */
+@Composable
+private fun ResumeButton(onClick: () -> Unit, name: String, waking: Boolean, compact: Boolean) {
+    val full = stringResource(R.string.card_resume_named, name)
+    FilledTonalButton(
+        onClick = onClick,
+        enabled = !waking,
+        contentPadding = PaddingValues(horizontal = if (compact) 12.dp else 16.dp),
+        modifier = Modifier.heightIn(min = 40.dp).widthIn(max = 176.dp).semantics { contentDescription = full },
+    ) {
+        Icon(painterResource(R.drawable.ic_play), contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(if (compact) stringResource(R.string.card_resume) else full, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
