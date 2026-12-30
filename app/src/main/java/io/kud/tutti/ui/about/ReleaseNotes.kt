@@ -40,6 +40,30 @@ data class Release(
 }
 
 object ReleaseNotes {
+    private val v0_3_6 = Release(
+        version = AppVersion(0, 3, 6, null),
+        headline = R.string.whats_new_0_3_6_headline,
+        new = listOf(
+            ReleaseNote(R.drawable.ic_contrast, R.string.whats_new_0_3_6_themes, R.string.whats_new_0_3_6_themes_detail),
+            ReleaseNote(R.drawable.ic_tv, R.string.whats_new_0_3_6_landscape, R.string.whats_new_0_3_6_landscape_detail),
+            ReleaseNote(R.drawable.ic_replay, R.string.whats_new_0_3_6_resume, R.string.whats_new_0_3_6_resume_detail),
+            ReleaseNote(R.drawable.ic_link, R.string.whats_new_0_3_6_keep_alive, R.string.whats_new_0_3_6_keep_alive_detail),
+            ReleaseNote(R.drawable.ic_settings, R.string.whats_new_0_3_6_bravia, R.string.whats_new_0_3_6_bravia_detail),
+            ReleaseNote(R.drawable.ic_timer, R.string.whats_new_0_3_6_timer_badge, R.string.whats_new_0_3_6_timer_badge_detail),
+        ),
+        better = listOf(
+            ReleaseNote(R.drawable.ic_keyboard, R.string.whats_new_0_3_6_ime, R.string.whats_new_0_3_6_ime_detail),
+            ReleaseNote(R.drawable.ic_volume_up, R.string.whats_new_0_3_6_sheets, R.string.whats_new_0_3_6_sheets_detail),
+            ReleaseNote(R.drawable.ic_apps, R.string.whats_new_0_3_6_icons, R.string.whats_new_0_3_6_icons_detail),
+            ReleaseNote(R.drawable.ic_edit, R.string.whats_new_0_3_6_layout_editor, R.string.whats_new_0_3_6_layout_editor_detail),
+        ),
+        fixed = listOf(
+            ReleaseNote(R.drawable.ic_check_circle, R.string.whats_new_0_3_6_steady_chrome, R.string.whats_new_0_3_6_steady_chrome_detail),
+            ReleaseNote(R.drawable.ic_notifications, R.string.whats_new_0_3_6_crash_dialog, R.string.whats_new_0_3_6_crash_dialog_detail),
+            ReleaseNote(R.drawable.ic_lock, R.string.whats_new_0_3_6_recovery, R.string.whats_new_0_3_6_recovery_detail),
+        ),
+    )
+
     private val v0_3_5 = Release(
         version = AppVersion(0, 3, 5, null),
         headline = R.string.whats_new_0_3_5_headline,
@@ -114,7 +138,7 @@ object ReleaseNotes {
     )
 
     /** Newest first. A release joins the top of the list, with its `docs/releases` file. */
-    val all: List<Release> = listOf(v0_3_5, v0_3_1, v0_3_0)
+    val all: List<Release> = listOf(v0_3_6, v0_3_5, v0_3_1, v0_3_0)
 
     val latest: Release get() = all.first()
 

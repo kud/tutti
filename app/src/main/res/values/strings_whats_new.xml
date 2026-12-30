@@ -100,4 +100,33 @@
     <string name="whats_new_0_3_5_cec_cap_detail">Blocks TV CEC volume up while a volume cap is active, not only on the soundbar.</string>
     <string name="whats_new_0_3_5_cast">Cast metadata, artwork and icons</string>
     <string name="whats_new_0_3_5_cast_detail">Stabilises Nuvio and Cast playback metadata and Cinemeta posters, fixes DIAL app icon reads, removes false Cast-ready states and spurious REST errors.</string>
+
+    <!-- 0.3.6 -->
+    <string name="whats_new_0_3_6_headline">Sand and Monochrome themes, a two-column landscape remote, resume where the TV left off, links kept alive in the background, and a steadier typing bar and top bar.</string>
+    <string name="whats_new_0_3_6_themes">Sand and Monochrome themes</string>
+    <string name="whats_new_0_3_6_themes_detail">Choose Sand in light mode or Monochrome in light and dark, alongside the default palette.</string>
+    <string name="whats_new_0_3_6_landscape">Two-column landscape remote</string>
+    <string name="whats_new_0_3_6_landscape_detail">Turn the phone sideways to keep navigation on one side and volume, playback and scenes on the other.</string>
+    <string name="whats_new_0_3_6_resume">Pick up where the TV left off</string>
+    <string name="whats_new_0_3_6_resume_detail">When the TV wakes up, a card offers to reopen the app, input or YouTube video that was on when it went off.</string>
+    <string name="whats_new_0_3_6_keep_alive">Links kept alive out of sight</string>
+    <string name="whats_new_0_3_6_keep_alive_detail">Leaving tutti keeps the TV and soundbar links open for five minutes so coming back is instant.</string>
+    <string name="whats_new_0_3_6_bravia">BRAVIA controls, TV Play Store and app scenes</string>
+    <string name="whats_new_0_3_6_bravia_detail">Toggle the TV’s LED and maintenance tools, open apps on the TV’s Play Store, and link apps to automatic scenes.</string>
+    <string name="whats_new_0_3_6_timer_badge">Switch-off clock badge on Power</string>
+    <string name="whats_new_0_3_6_timer_badge_detail">When a switch-off timer is running, a small clock badge stays visible on the Power button.</string>
+    <string name="whats_new_0_3_6_ime">Keyboard bar and D-pad layout</string>
+    <string name="whats_new_0_3_6_ime_detail">The D-pad sits on the left with TV Back and Enter stacked on the right, with a locked card height, reliable Clear and persistent Undo.</string>
+    <string name="whats_new_0_3_6_sheets">Calmer sheets and controls</string>
+    <string name="whats_new_0_3_6_sheets_detail">A quieter sound sheet, modern segmented controls, animated Mute and Power icons, and a monogram in Settings.</string>
+    <string name="whats_new_0_3_6_icons">More Sony BRAVIA UK and EU icons</string>
+    <string name="whats_new_0_3_6_icons_detail">Recognises Sony’s built-in UK and European TV apps and system wrappers with their own brand icons.</string>
+    <string name="whats_new_0_3_6_layout_editor">Cancel or keep layout edits</string>
+    <string name="whats_new_0_3_6_layout_editor_detail">The layout editor now rolls back cleanly on Cancel and returns you straight to the screen you came from.</string>
+    <string name="whats_new_0_3_6_steady_chrome">Steady top bar and scene pills</string>
+    <string name="whats_new_0_3_6_steady_chrome_detail">The system chip, top bar and scene pills no longer shift height or jump as devices connect or disconnect.</string>
+    <string name="whats_new_0_3_6_crash_dialog">No false crash dialog after idle</string>
+    <string name="whats_new_0_3_6_crash_dialog_detail">Stops showing the crash report modal when Android quietly reclaims tutti’s process in the background.</string>
+    <string name="whats_new_0_3_6_recovery">Smarter certificate and text-field recovery</string>
+    <string name="whats_new_0_3_6_recovery_detail">Restarts only the link whose certificate changed, and closes stale TV text fields automatically.</string>
 </resources>

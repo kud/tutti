@@ -99,4 +99,33 @@
     <string name="whats_new_0_3_5_cec_cap_detail">Bloque la montée du volume TV CEC lorsqu’une limite de volume est active, pas uniquement sur la barre de son.</string>
     <string name="whats_new_0_3_5_cast">Métadonnées Cast, pochettes et icônes</string>
     <string name="whats_new_0_3_5_cast_detail">Stabilise les métadonnées Nuvio/Cast et les affiches Cinemeta, corrige la lecture des icônes DIAL et supprime les faux états prêts Cast et erreurs REST.</string>
+
+    <!-- 0.3.6 -->
+    <string name="whats_new_0_3_6_headline">Thèmes Sable et Monochrome, télécommande en paysage sur deux colonnes, reprise là où la TV s’est éteinte, lien maintenu en arrière-plan et barre supérieure stabilisée.</string>
+    <string name="whats_new_0_3_6_themes">Thèmes Sable et Monochrome</string>
+    <string name="whats_new_0_3_6_themes_detail">Choisissez Sable en mode clair ou Monochrome en clair et sombre, en plus de la palette par défaut.</string>
+    <string name="whats_new_0_3_6_landscape">Télécommande en paysage sur deux colonnes</string>
+    <string name="whats_new_0_3_6_landscape_detail">Tournez le téléphone à l’horizontale pour garder la navigation d’un côté et le volume, la lecture et les scènes de l’autre.</string>
+    <string name="whats_new_0_3_6_resume">Reprendre là où la TV en était</string>
+    <string name="whats_new_0_3_6_resume_detail">Au réveil de la TV, une carte propose de rouvrir l’app, l’entrée ou la vidéo YouTube en cours à son extinction.</string>
+    <string name="whats_new_0_3_6_keep_alive">Lien gardé actif en arrière-plan</string>
+    <string name="whats_new_0_3_6_keep_alive_detail">Quand vous quittez tutti, les liens avec la TV et la barre restent ouverts cinq minutes pour un retour instantané.</string>
+    <string name="whats_new_0_3_6_bravia">Réglages BRAVIA, Play Store TV et scènes par app</string>
+    <string name="whats_new_0_3_6_bravia_detail">Pilotez la diode et l’entretien de la TV, ouvrez les apps sur le Play Store de la TV et associez des scènes automatiques par app.</string>
+    <string name="whats_new_0_3_6_timer_badge">Indicateur d’extinction sur Marche / arrêt</string>
+    <string name="whats_new_0_3_6_timer_badge_detail">Lorsqu’une extinction programmée est active, une petite horloge reste visible sur le bouton Marche / arrêt.</string>
+    <string name="whats_new_0_3_6_ime">Barre de saisie et pavé</string>
+    <string name="whats_new_0_3_6_ime_detail">Le pavé directionnel passe à gauche avec Retour et Valider à droite, une carte à hauteur fixe, un effacement fiable et une annulation conservée.</string>
+    <string name="whats_new_0_3_6_sheets">Feuilles et commandes plus sereines</string>
+    <string name="whats_new_0_3_6_sheets_detail">Une feuille Son plus calme, des segments modernisés, des icônes Muet et Marche / arrêt animées et un monogramme dans Réglages.</string>
+    <string name="whats_new_0_3_6_icons">Plus d’icônes Sony BRAVIA</string>
+    <string name="whats_new_0_3_6_icons_detail">Reconnaît les apps intégrées et raccourcis système Sony BRAVIA britanniques et européens avec leurs propres icônes.</string>
+    <string name="whats_new_0_3_6_layout_editor">Annuler ou valider l’éditeur de disposition</string>
+    <string name="whats_new_0_3_6_layout_editor_detail">L’éditeur de disposition annule proprement vos essais et vous ramène directement à l’écran précédent.</string>
+    <string name="whats_new_0_3_6_steady_chrome">Barre supérieure et scènes stables</string>
+    <string name="whats_new_0_3_6_steady_chrome_detail">La puce système, la barre supérieure et les pastilles de scène ne bougent plus lorsque les appareils se connectent ou se coupent.</string>
+    <string name="whats_new_0_3_6_crash_dialog">Plus de fausse alerte de plantage après veille</string>
+    <string name="whats_new_0_3_6_crash_dialog_detail">N’affiche plus la fenêtre de plantage lorsqu’Android libère simplement le processus de tutti en arrière-plan.</string>
+    <string name="whats_new_0_3_6_recovery">Reprise plus propre des certificats et champs texte</string>
+    <string name="whats_new_0_3_6_recovery_detail">Ne redémarre que le lien dont le certificat a changé et referme automatiquement les champs texte TV obsolètes.</string>
 </resources>
