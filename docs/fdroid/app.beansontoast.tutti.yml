@@ -20,10 +20,13 @@ Categories:
   - Remote Controller
 License: MIT
 AuthorName: Erwann Mest
+AuthorEmail: m@kud.io
+AuthorWebSite: https://kud.io
 WebSite: https://tutti.beansontoast.app
 SourceCode: https://github.com/kud/tutti
 IssueTracker: https://github.com/kud/tutti/issues
 Changelog: https://github.com/kud/tutti/releases
+Donate: https://ko-fi.com/kud
 
 AutoName: tutti
 
@@ -32,9 +35,9 @@ Repo: https://github.com/kud/tutti.git
 Binaries: https://github.com/kud/tutti/releases/download/v%v/tutti-%v-fdroid.apk
 
 Builds:
-  - versionName: 0.3.5
-    versionCode: 300599
-    commit: 6881ae4618742ed0f3552de3bebd61f55b1b992c
+  - versionName: 0.3.7
+    versionCode: 300799
+    commit: 327d48644f1423bc441f7519aa5a4b86283409df
     subdir: app
     sudo:
       - apt-get update
@@ -43,12 +46,12 @@ Builds:
     gradle:
       - fdroid
     gradleprops:
-      - tutti.versionName=0.3.5
-      - tutti.versionCode=300599
+      - tutti.versionName=0.3.7
+      - tutti.versionCode=300799
 
 AllowedAPKSigningKeys: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
 
 AutoUpdateMode: None
 UpdateCheckMode: None
-CurrentVersion: 0.3.5
-CurrentVersionCode: 300599
+CurrentVersion: 0.3.7
+CurrentVersionCode: 300799

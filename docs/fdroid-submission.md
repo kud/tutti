@@ -4,12 +4,12 @@ Everything Erwann needs to open the merge request to [`fdroid/fdroiddata`](https
 
 ## Before the merge request
 
-The recipe is pinned to **0.3.5** (the latest final release with a verified reproducible `tutti-0.3.5-fdroid.apk`). Before opening the MR, bump the recipe to the latest final tag if a newer release (e.g. `v0.3.6`) has shipped.
+The recipe is pinned to **0.3.7** (the latest final release with a verified reproducible `tutti-0.3.7-fdroid.apk`).
 
 0. **Wait until 2027-05-03** (or until another app by the same author is accepted on F-Droid). F-Droid's inclusion policy, Quality Control point 6 (raised from 3 to 6 months on 2026-12-10 by `fdroid-website!1682`), requires active development in public for at least **6 months**, unless the app has proven users, the author already maintains apps on F-Droid, or it is for an event. tutti went public on **2026-11-03**, so the earliest date without an exception is **2027-05-03**.
-1. **Check the release** carries `tutti-0.3.5.apk`, `tutti-0.3.5-fdroid.apk` and the mapping, and that the fdroid APK is signed with the expected certificate:
+1. **Check the release** carries `tutti-0.3.7.apk`, `tutti-0.3.7-fdroid.apk` and the mapping, and that the fdroid APK is signed with the expected certificate:
    ```sh
-   apksigner verify --print-certs tutti-0.3.5-fdroid.apk | grep 'SHA-256'
+   apksigner verify --print-certs tutti-0.3.7-fdroid.apk | grep 'SHA-256'
    # expected: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
    ```
 2. **Copy `docs/fdroid/app.beansontoast.tutti.yml`** into `metadata/app.beansontoast.tutti.yml` in your `fdroiddata` fork.
@@ -39,10 +39,13 @@ Categories:
   - Remote Controller
 License: MIT
 AuthorName: Erwann Mest
+AuthorEmail: m@kud.io
+AuthorWebSite: https://kud.io
 WebSite: https://tutti.beansontoast.app
 SourceCode: https://github.com/kud/tutti
 IssueTracker: https://github.com/kud/tutti/issues
 Changelog: https://github.com/kud/tutti/releases
+Donate: https://ko-fi.com/kud
 
 AutoName: tutti
 
@@ -51,9 +54,9 @@ Repo: https://github.com/kud/tutti.git
 Binaries: https://github.com/kud/tutti/releases/download/v%v/tutti-%v-fdroid.apk
 
 Builds:
-  - versionName: 0.3.5
-    versionCode: 300599
-    commit: 6881ae4618742ed0f3552de3bebd61f55b1b992c
+  - versionName: 0.3.7
+    versionCode: 300799
+    commit: 327d48644f1423bc441f7519aa5a4b86283409df
     subdir: app
     sudo:
       - apt-get update
@@ -62,15 +65,15 @@ Builds:
     gradle:
       - fdroid
     gradleprops:
-      - tutti.versionName=0.3.5
-      - tutti.versionCode=300599
+      - tutti.versionName=0.3.7
+      - tutti.versionCode=300799
 
 AllowedAPKSigningKeys: 1acccde4aac64d6605dd8cbd03f0359df931a584518f641f07fad4bb60931af4
 
 AutoUpdateMode: None
 UpdateCheckMode: None
-CurrentVersion: 0.3.5
-CurrentVersionCode: 300599
+CurrentVersion: 0.3.7
+CurrentVersionCode: 300799
 ```
 
 The two trailing spaces after "logos and icons (some taken from" and in the French lines are what `fdroid rewritemeta` writes; keep them. Before pushing, from the fdroiddata clone (fdroidserver installed, or its Docker image as in `fdroid.md`):
@@ -189,6 +192,6 @@ The template's `Closes rfp#<RFP issue number>` line is dropped, as its own comme
 
 Two boxes stay open on purpose. "Auto update" is explained in its line. "All pipelines should pass" and "Reports tab" can only be ticked once the pipeline has run: the `fdroid build` job is the first real build of tutti on F-Droid's server (AGP 9.5.3, Gradle 9.9.4, compileSdk 37). If it fails on the SDK platform, adding `prebuild: sdkmanager 'platforms;android-37'` to the build entry is the usual fix; the exact package name should be read from the failing log.
 
-## Donate field (not added)
+## Donate field
 
-The recipe has no `Donate` entry. If a "buy me a coffee" link exists one day, F-Droid's inclusion policy wants it verifiable from the developer's own channels (a `FUNDING.yml`, `funding.json` or the README), so it would go in the README (and `.github/FUNDING.yml`) first, then in the recipe's `Donate:` list (an `https://` URL; Liberapay and Open Collective also have their own fields). An in-app link is a separate product decision.
+The recipe declares `Donate: https://ko-fi.com/kud`, verifiable from `.github/FUNDING.yml` (`ko_fi: kud`) and `README.md` per F-Droid's inclusion policy. An in-app link remains a separate product decision (and must stay out of any future Google Play flavour).
