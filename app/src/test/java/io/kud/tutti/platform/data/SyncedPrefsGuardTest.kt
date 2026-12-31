@@ -87,6 +87,9 @@ class SyncedPrefsGuardTest {
         assertFalse(p.titleDetails || p.titleDetailsOfferDeclined || p.onlyFreeServices || p.imdbLink)
         // It was on unconditionally before its switch: an install that set up keeps it.
         assertTrue(p.castArtwork)
+        // Sleep fade defaults on for upgrades from older prefs.
+        assertTrue(p.sleepFade)
+        assertEquals(null, p.sleepRestore)
     }
 
     @Test

@@ -1152,14 +1152,19 @@ fun RemoteScreen(
             ),
             now = gentleNow,
             exactAllowed = exactAllowed,
+            fadeVolume = state.prefs.sleepFade,
+            onFadeVolume = { enabled ->
+                haptics.click()
+                controller.setSleepFade(enabled)
+            },
             onGentle = { minutes ->
                 haptics.select()
-                SleepTimers.start(context, minutes)
+                SleepTimers.start(context, minutes, fade = state.prefs.sleepFade)
                 powerSheet = false
             },
             onGentleAt = { endsAt ->
                 haptics.select()
-                SleepTimers.startAt(context, endsAt)
+                SleepTimers.startAt(context, endsAt, fade = state.prefs.sleepFade)
                 powerSheet = false
             },
             onGentleCancel = {
@@ -1169,7 +1174,7 @@ fun RemoteScreen(
             episodeOffered = io.kud.tutti.protocol.sleep.EpisodeEnd.offered(castNowPlaying, gentleNow),
             onGentleEpisode = {
                 haptics.select()
-                SleepTimers.startEpisode(context)
+                SleepTimers.startEpisode(context, fade = state.prefs.sleepFade)
                 powerSheet = false
             },
             onAllowExact = SleepTimers.exactSettings(context)?.let { page ->

@@ -12,7 +12,9 @@
     <string name="screen_off_summary_off">Screen on</string>
     <!-- Gentle switch-off timer (Power sheet, now-showing card, its notification) -->
     <string name="gentle_off_title">Switch off gently</string>
-    <string name="gentle_off_detail">The volume lowers over the last 2 minutes, then the TV and the soundbar turn off.</string>
+    <string name="gentle_off_detail">The volume eases down to 6 over the last 2 minutes, then switches off and restores next time.</string>
+    <string name="gentle_off_detail_no_fade">Switches off the TV and the soundbar at the end, without lowering the volume.</string>
+    <string name="gentle_off_fade_toggle">Lower the volume</string>
     <string name="gentle_off_minutes">%1$d min</string>
     <string name="gentle_off_minutes_label">Switch off in %1$d minutes</string>
     <string name="gentle_off_at">Off at %1$s</string>
@@ -23,7 +25,8 @@
     <string name="gentle_off_allow">Allow exact timing</string>
     <string name="gentle_off_all_off">The TV and the soundbar are off</string>
     <string name="gentle_off_fading">Lowering the volume, then switching off</string>
-    <string name="gentle_off_notification_text">The volume lowers over the last 2 minutes</string>
+    <string name="gentle_off_notification_text">The volume eases down over the last 2 minutes</string>
+    <string name="gentle_off_notification_no_fade">Switches off without lowering the volume</string>
     <string name="gentle_off_channel">Switch-off timer</string>
     <string name="gentle_off_channel_description">The countdown before the TV and the soundbar switch off.</string>
     <string name="gentle_off_at_tomorrow">Off tomorrow at %1$s</string>
@@ -34,7 +37,9 @@
     <string name="gentle_off_at_time_label">Switch off at a time you choose</string>
     <string name="gentle_off_picker_title">Switch off at</string>
     <string name="gentle_off_picker_confirm">Set timer</string>
-    <string name="gentle_off_picker_preview">In %1$s · volume fades at %2$s</string>
-    <string name="gentle_off_picker_preview_tomorrow">Tomorrow · in %1$s · volume fades at %2$s</string>
+    <string name="gentle_off_picker_preview">In %1$s · volume lowers at %2$s</string>
+    <string name="gentle_off_picker_preview_tomorrow">Tomorrow · in %1$s · volume lowers at %2$s</string>
+    <string name="gentle_off_picker_preview_no_fade">In %1$s · volume stays steady</string>
+    <string name="gentle_off_picker_preview_tomorrow_no_fade">Tomorrow · in %1$s · volume stays steady</string>
     <string name="gentle_off_too_soon">Choose a time at least 2 minutes away: the volume needs them to lower.</string>
 </resources>

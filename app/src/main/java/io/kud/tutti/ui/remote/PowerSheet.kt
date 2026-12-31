@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -25,6 +26,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -135,6 +138,8 @@ fun PowerSheet(
     gentle: GentleOffRow? = null,
     now: Long = 0L,
     exactAllowed: Boolean = true,
+    fadeVolume: Boolean = true,
+    onFadeVolume: (Boolean) -> Unit = {},
     onGentle: (minutes: Int) -> Unit = {},
     onGentleAt: (endsAt: Long) -> Unit = {},
     onGentleCancel: () -> Unit = {},
@@ -275,15 +280,17 @@ fun PowerSheet(
                 // Tier 3: Gentle switch-off timer in a calm surface card with light duration chips.
                 if (gentle != null) {
                     GentleOff(
-                        gentle,
-                        now,
-                        exactAllowed,
-                        onGentle,
-                        onGentleAt,
-                        onGentleCancel,
-                        onAllowExact,
-                        episodeOffered,
-                        onGentleEpisode,
+                        row = gentle,
+                        now = now,
+                        exactAllowed = exactAllowed,
+                        fadeVolume = fadeVolume,
+                        onFadeVolume = onFadeVolume,
+                        onStart = onGentle,
+                        onStartAt = onGentleAt,
+                        onCancel = onGentleCancel,
+                        onAllowExact = onAllowExact,
+                        episodeOffered = episodeOffered,
+                        onStartEpisode = onGentleEpisode,
                     )
                 }
             }
@@ -432,6 +439,8 @@ private fun GentleOff(
     row: GentleOffRow,
     now: Long,
     exactAllowed: Boolean,
+    fadeVolume: Boolean,
+    onFadeVolume: (Boolean) -> Unit,
     onStart: (Int) -> Unit,
     onStartAt: (Long) -> Unit,
     onCancel: () -> Unit,
@@ -509,7 +518,7 @@ private fun GentleOff(
                 Text(stringResource(R.string.gentle_off_title), style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
             }
             Text(
-                stringResource(R.string.gentle_off_detail),
+                stringResource(if (fadeVolume) R.string.gentle_off_detail else R.string.gentle_off_detail_no_fade),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
@@ -519,7 +528,7 @@ private fun GentleOff(
         if (episodeOffered) {
             GentleChip(
                 text = stringResource(R.string.gentle_off_episode),
-                label = stringResource(R.string.gentle_off_episode_label),
+                label = stringResource(if (fadeVolume) R.string.gentle_off_episode_label else R.string.gentle_off_episode_label_no_fade),
                 accented = true,
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onStartEpisode,
@@ -582,6 +591,42 @@ private fun GentleOff(
                 modifier = Modifier.size(18.dp),
             )
         }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = scheme.outlineVariant.copy(alpha = 0.45f),
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .toggleable(
+                    value = fadeVolume,
+                    role = Role.Switch,
+                    onValueChange = onFadeVolume,
+                )
+                .heightIn(min = 44.dp)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                stringResource(R.string.gentle_off_fade_toggle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            Switch(
+                checked = fadeVolume,
+                onCheckedChange = null,
+                thumbContent = if (fadeVolume) {
+                    { Icon(painterResource(R.drawable.ic_check), contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
+                } else {
+                    null
+                },
+            )
+        }
         if (!exactAllowed) {
             Row(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -600,6 +645,7 @@ private fun GentleOff(
     if (pickingTime) {
         ExactTimeDialog(
             nowMs = if (now > 0L) now else System.currentTimeMillis(),
+            fadeVolume = fadeVolume,
             onConfirm = { endsAt ->
                 pickingTime = false
                 onStartAt(endsAt)
@@ -613,6 +659,7 @@ private fun GentleOff(
 @Composable
 private fun ExactTimeDialog(
     nowMs: Long,
+    fadeVolume: Boolean,
     onConfirm: (Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -641,10 +688,15 @@ private fun ExactTimeDialog(
                 TimePicker(state = pickerState)
                 when (plan) {
                     is SwitchOffAt.Plan.Start -> {
-                        val fadeAt = android.text.format.DateFormat.getTimeFormat(context).format(Date(SleepFade.fadeStartsAt(plan.endsAt)))
                         val span = gentleOffSpan(evalNow, plan.endsAt)
+                        val preview = if (fadeVolume) {
+                            val fadeAt = android.text.format.DateFormat.getTimeFormat(context).format(Date(SleepFade.fadeStartsAt(plan.endsAt)))
+                            stringResource(if (plan.tomorrow) R.string.gentle_off_picker_preview_tomorrow else R.string.gentle_off_picker_preview, span, fadeAt)
+                        } else {
+                            stringResource(if (plan.tomorrow) R.string.gentle_off_picker_preview_tomorrow_no_fade else R.string.gentle_off_picker_preview_no_fade, span)
+                        }
                         Text(
-                            stringResource(if (plan.tomorrow) R.string.gentle_off_picker_preview_tomorrow else R.string.gentle_off_picker_preview, span, fadeAt),
+                            preview,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },

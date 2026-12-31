@@ -39,6 +39,7 @@ internal object SyncGroups {
         "hints" to "the one-time tips this phone already showed",
         "tonightCap" to "a timed state, set for tonight on this phone",
         "nightSession" to "a timed state: the night window open on this phone, with what to put back",
+        "sleepRestore" to "a timed state: pending volume restore from the last gentle switch-off on this phone",
         "layout" to "travels in REMOTE with the dock",
     )
 

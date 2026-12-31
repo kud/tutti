@@ -22,9 +22,23 @@ object SleepFade {
     const val STEP_MS: Long = 10_000L
     const val STEPS: Int = (FADE_MS / STEP_MS).toInt()
 
+    /**
+     * Lowest level the fade steps down to, on the bar's 0–100 scale: quiet enough to wind down,
+     * still audible enough to finish the end of an episode (never 1). A bar already at or below
+     * this level is left alone.
+     */
+    const val DEFAULT_FLOOR: Int = 6
+
     fun endsAt(now: Long, minutes: Int): Long = now + minutes * 60_000L
 
     fun fadeStartsAt(endsAt: Long): Long = endsAt - FADE_MS
+
+    /**
+     * When the alarm should wake the service: at [fadeStartsAt] when fading or following an episode
+     * (so Cast is re-read before the end), or straight at [endsAt] for a fixed no-fade timer.
+     */
+    fun wakeAt(endsAt: Long, fade: Boolean = true, episode: Boolean = false): Long =
+        if (fade || episode) fadeStartsAt(endsAt) else endsAt
 
     fun phase(now: Long, endsAt: Long): Phase = when {
         now >= endsAt -> Phase.DUE
@@ -44,20 +58,23 @@ object SleepFade {
     }
 
     /**
-     * The level the fade asks for at [now], from [startVolume] (the level when the fade began).
-     * Each step takes an equal share; the last step before the end leaves a whisper, never 0, so the
-     * room isn't silent with the TV still lit. Null before the fade: nothing to do.
+     * The level the fade asks for at [now], stepping linearly from [startVolume] down to [floor]
+     * (default [DEFAULT_FLOOR]). If the bar already started at or below [floor], it stays there
+     * rather than being lowered further or raised. Null before the fade: nothing to do.
      */
-    fun volumeAt(now: Long, endsAt: Long, startVolume: Int): Int? {
+    fun volumeAt(now: Long, endsAt: Long, startVolume: Int, floor: Int = DEFAULT_FLOOR): Int? {
         if (phase(now, endsAt) == Phase.WAITING) return null
+        val clampedStart = startVolume.coerceAtLeast(0)
+        val effectiveFloor = minOf(clampedStart, floor.coerceAtLeast(0))
+        if (clampedStart <= effectiveFloor) return effectiveFloor
         val taken = stepsTaken(now, endsAt)
-        val left = startVolume * (STEPS - taken).toDouble() / STEPS
-        return maxOf(if (startVolume > 0) 1 else 0, left.roundToInt())
+        val level = effectiveFloor + (clampedStart - effectiveFloor) * (STEPS - taken).toDouble() / STEPS
+        return level.roundToInt().coerceIn(effectiveFloor, clampedStart)
     }
 
     /** What to send now: the fade's level only when it is lower than [current] (a hand on the rail wins). */
-    fun nextLevel(now: Long, endsAt: Long, startVolume: Int, current: Int?): Int? {
-        val wanted = volumeAt(now, endsAt, startVolume) ?: return null
+    fun nextLevel(now: Long, endsAt: Long, startVolume: Int, current: Int?, floor: Int = DEFAULT_FLOOR): Int? {
+        val wanted = volumeAt(now, endsAt, startVolume, floor) ?: return null
         return if (current == null || wanted < current) wanted else null
     }
 
@@ -71,6 +88,16 @@ object SleepFade {
     /** Cancelled mid-fade: put back the level it started from, unless he has already gone above it. */
     fun restoreOnCancel(startVolume: Int?, current: Int?): Int? =
         if (startVolume != null && (current == null || current < startVolume)) startVolume else null
+
+    /**
+     * Next time the bar powers on after a faded switch-off: restore [startVolume] if the level is
+     * still at or near where the fade left it ([fadedTo]), leaving a manual change alone.
+     */
+    fun restoreOnWake(startVolume: Int?, fadedTo: Int?, current: Int?): Int? {
+        if (startVolume == null || fadedTo == null || current == null) return null
+        if (current >= startVolume) return null
+        return if (current <= fadedTo + 1) startVolume else null
+    }
 
     enum class Phase { WAITING, FADING, DUE }
 }

@@ -3971,6 +3971,28 @@ class TuttiController @Inject constructor(
         return true
     }
 
+    /** Power sheet: whether the gentle switch-off timer lowers the bar's volume before turning off. */
+    fun setSleepFade(enabled: Boolean) {
+        scope.launch { store.updatePrefs { it.copy(sleepFade = enabled) } }
+    }
+
+    /** Records (or clears) the pre-fade volume to restore the next time the bar powers on. */
+    internal suspend fun rememberSleepRestore(restore: io.kud.tutti.platform.data.SleepVolumeRestore?) {
+        store.updatePrefs { it.copy(sleepRestore = restore) }
+    }
+
+    /**
+     * Restores the bar to [level] after a completed faded switch-off, clamped to any active ceiling
+     * and bypassing the high-volume guard (it only ever returns to a level the bar was already at).
+     */
+    internal fun restoreBarVolume(level: Int) {
+        if (!theatre.state.value.connected) return
+        val ceiling = state.value.volumeCap ?: MAX_VOLUME
+        val target = level.coerceIn(0, ceiling)
+        setOverride { it.copy(volume = target) }
+        volumeTarget.trySend(target)
+    }
+
     fun setEveningDim(enabled: Boolean) {
         scope.launch { store.updatePrefs { it.copy(eveningDim = enabled) } }
     }
