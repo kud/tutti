@@ -129,4 +129,13 @@
     <string name="whats_new_0_3_6_crash_dialog_detail">Stops showing the crash report modal when Android quietly reclaims tutti’s process in the background.</string>
     <string name="whats_new_0_3_6_recovery">Smarter certificate and text-field recovery</string>
     <string name="whats_new_0_3_6_recovery_detail">Restarts only the link whose certificate changed, and closes stale TV text fields automatically.</string>
+
+    <!-- 0.3.7 -->
+    <string name="whats_new_0_3_7_headline">Choose whether the switch-off timer lowers the volume, keep the fade audible down to 6, and restore the starting volume automatically the next time the soundbar powers on.</string>
+    <string name="whats_new_0_3_7_fade_toggle">Optional volume fade on switch-off</string>
+    <string name="whats_new_0_3_7_fade_toggle_detail">Toggle “Lower the volume” right inside the gentle switch-off card to keep the volume steady until the TV and soundbar turn off.</string>
+    <string name="whats_new_0_3_7_restore">Automatic volume restore on next power-on</string>
+    <string name="whats_new_0_3_7_restore_detail">After a faded switch-off, tutti remembers where the volume stood and puts it back the next time the soundbar turns on, unless you already changed it yourself.</string>
+    <string name="whats_new_0_3_7_floor">Audible fade floor at 6</string>
+    <string name="whats_new_0_3_7_floor_detail">The two-minute fade now eases down to 6 instead of 1 so you can still finish the end of an episode; a soundbar already at 6 or below is left alone.</string>
 </resources>

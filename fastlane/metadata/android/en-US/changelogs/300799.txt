@@ -1,0 +1,1 @@
+New in 0.3.7: choose whether the switch-off timer lowers the volume (toggle in the Power sheet), keep the two-minute fade audible down to 6 instead of 1 so you can finish an episode, and restore the starting volume automatically the next time the soundbar powers on.

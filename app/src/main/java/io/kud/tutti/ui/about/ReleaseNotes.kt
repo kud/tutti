@@ -40,6 +40,19 @@ data class Release(
 }
 
 object ReleaseNotes {
+    private val v0_3_7 = Release(
+        version = AppVersion(0, 3, 7, null),
+        headline = R.string.whats_new_0_3_7_headline,
+        new = listOf(
+            ReleaseNote(R.drawable.ic_bedtime, R.string.whats_new_0_3_7_fade_toggle, R.string.whats_new_0_3_7_fade_toggle_detail),
+            ReleaseNote(R.drawable.ic_replay, R.string.whats_new_0_3_7_restore, R.string.whats_new_0_3_7_restore_detail),
+        ),
+        better = listOf(
+            ReleaseNote(R.drawable.ic_volume_up, R.string.whats_new_0_3_7_floor, R.string.whats_new_0_3_7_floor_detail),
+        ),
+        fixed = emptyList(),
+    )
+
     private val v0_3_6 = Release(
         version = AppVersion(0, 3, 6, null),
         headline = R.string.whats_new_0_3_6_headline,
@@ -138,7 +151,7 @@ object ReleaseNotes {
     )
 
     /** Newest first. A release joins the top of the list, with its `docs/releases` file. */
-    val all: List<Release> = listOf(v0_3_6, v0_3_5, v0_3_1, v0_3_0)
+    val all: List<Release> = listOf(v0_3_7, v0_3_6, v0_3_5, v0_3_1, v0_3_0)
 
     val latest: Release get() = all.first()
 

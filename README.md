@@ -115,6 +115,10 @@ Keep it (and its passwords) somewhere safe outside the repo. If a secret is miss
 - [`docs/design.md`](docs/design.md): design direction.
 - [`docs/architecture.md`](docs/architecture.md): modules, protocols (verified and not), threat model.
 
+## ☕ Support
+
+If tutti is useful to you, you can [support development on Ko-fi](https://ko-fi.com/kud).
+
 ## 🙏 Credits
 
 The Android TV Remote v2 protos and pairing hash come from [kud/androidtv-remote](https://github.com/kud/androidtv-remote) (MIT, © 2021 louis49, © 2026 Erwann Mest). Soundbar protocol knowledge from [bravia-quad-homeassistant](https://github.com/steamEngineer/bravia-quad-homeassistant) (MIT), reimplemented.
