@@ -86,4 +86,28 @@ class SleepTimerPlanTest {
         assertEquals(true, sleepLinksReady(loaded = true, epochMatches = true, hasTv = true, tvOnline = true, restOnline = false, hasBar = false, barOnline = false))
         assertEquals(true, sleepLinksReady(loaded = true, epochMatches = true, hasTv = false, tvOnline = false, restOnline = false, hasBar = true, barOnline = true))
     }
+
+    @Test
+    fun fadeOffHoldsVolumeUntilSwitchOff() {
+        assertEquals(SleepStep.Hold(null), sleepStep(fadeStart, endsAt, null, 24, barOnline = true, fade = false))
+        assertEquals(SleepStep.SwitchOff, sleepStep(endsAt, endsAt, null, 24, barOnline = true, fade = false))
+        val noFade = SleepTimerState(endsAt, exact = true, startVolume = 24, fade = false)
+        assertEquals(false, noFade.fading(fadeStart))
+        assertNull(sleepRestore(noFade, fadeStart, 24, barOnline = true))
+    }
+
+    @Test
+    fun wakeRestoreWaitsUntilNextPowerOnAndRespectsManualChanges() {
+        val pending = io.kud.tutti.platform.data.SleepVolumeRestore(startVolume = 18, fadedTo = 6, armedAt = 1_000L)
+        // Still inside shutdown grace window, bar off, or timer active: wait.
+        assertEquals(SleepWakeAction.Wait, sleepWakeRestore(pending, timerRunning = false, barOnline = true, barPowered = true, current = 6, now = 3_000L))
+        assertEquals(SleepWakeAction.Wait, sleepWakeRestore(pending, timerRunning = false, barOnline = true, barPowered = false, current = 6, now = 10_000L))
+        assertEquals(SleepWakeAction.Wait, sleepWakeRestore(pending, timerRunning = true, barOnline = true, barPowered = true, current = 6, now = 10_000L))
+        assertEquals(SleepWakeAction.Wait, sleepWakeRestore(pending, timerRunning = false, barOnline = false, barPowered = true, current = 6, now = 10_000L))
+        assertEquals(SleepWakeAction.Wait, sleepWakeRestore(pending, timerRunning = false, barOnline = true, barPowered = true, current = null, now = 10_000L))
+        // Next power-on with volume still at faded floor: restore start volume.
+        assertEquals(SleepWakeAction.Restore(18), sleepWakeRestore(pending, timerRunning = false, barOnline = true, barPowered = true, current = 6, now = 10_000L))
+        // Already turned up manually: clear without overwriting.
+        assertEquals(SleepWakeAction.Clear, sleepWakeRestore(pending, timerRunning = false, barOnline = true, barPowered = true, current = 14, now = 10_000L))
+    }
 }

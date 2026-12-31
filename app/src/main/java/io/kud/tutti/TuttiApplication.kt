@@ -18,6 +18,7 @@ import javax.inject.Inject
 class TuttiApplication : Application() {
     @Inject lateinit var sync: SettingsSync
     @Inject lateinit var nightHours: io.kud.tutti.auto.NightHoursRunner
+    @Inject lateinit var sleepRestore: io.kud.tutti.sleep.SleepRestoreRunner
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +31,8 @@ class TuttiApplication : Application() {
         sync.request()
         // Sound that follows the hour: watches the window for as long as the process runs.
         nightHours.start()
+        // Restores the pre-fade volume once the bar powers back on after a gentle switch-off.
+        sleepRestore.start()
     }
 
     /**

@@ -26,6 +26,7 @@ import io.kud.tutti.controller.Link
 import io.kud.tutti.controller.PowerTarget
 import io.kud.tutti.controller.TuttiController
 import io.kud.tutti.controller.VolumeSource
+import io.kud.tutti.platform.data.SleepVolumeRestore
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
 import io.kud.tutti.protocol.sleep.EpisodeEnd
@@ -73,18 +74,33 @@ object SleepTimers {
         }
 
     /** Starts a timer from the Power sheet (tutti is in front, so the foreground service may start). */
-    fun start(context: Context, minutes: Int) {
-        ContextCompat.startForegroundService(context, SleepTimerService.intent(context, SleepTimerService.ACTION_START).putExtra(SleepTimerService.EXTRA_MINUTES, minutes))
+    fun start(context: Context, minutes: Int, fade: Boolean = true) {
+        ContextCompat.startForegroundService(
+            context,
+            SleepTimerService.intent(context, SleepTimerService.ACTION_START)
+                .putExtra(SleepTimerService.EXTRA_MINUTES, minutes)
+                .putExtra(SleepTimerService.EXTRA_FADE, fade),
+        )
     }
 
     /** Starts a timer ending with the Cast item playing ([EpisodeEnd]); the sheet offered it only when [EpisodeEnd.offered]. */
-    fun startEpisode(context: Context) {
-        ContextCompat.startForegroundService(context, SleepTimerService.intent(context, SleepTimerService.ACTION_START).putExtra(SleepTimerService.EXTRA_EPISODE, true))
+    fun startEpisode(context: Context, fade: Boolean = true) {
+        ContextCompat.startForegroundService(
+            context,
+            SleepTimerService.intent(context, SleepTimerService.ACTION_START)
+                .putExtra(SleepTimerService.EXTRA_EPISODE, true)
+                .putExtra(SleepTimerService.EXTRA_FADE, fade),
+        )
     }
 
     /** Starts a timer ending at a time of day the sheet already checked ([SwitchOffAt.plan]). */
-    fun startAt(context: Context, endsAt: Long) {
-        ContextCompat.startForegroundService(context, SleepTimerService.intent(context, SleepTimerService.ACTION_START).putExtra(SleepTimerService.EXTRA_ENDS_AT, endsAt))
+    fun startAt(context: Context, endsAt: Long, fade: Boolean = true) {
+        ContextCompat.startForegroundService(
+            context,
+            SleepTimerService.intent(context, SleepTimerService.ACTION_START)
+                .putExtra(SleepTimerService.EXTRA_ENDS_AT, endsAt)
+                .putExtra(SleepTimerService.EXTRA_FADE, fade),
+        )
     }
 
     /**
@@ -148,6 +164,7 @@ class SleepTimerService : Service() {
             when (intent?.action) {
                 ACTION_START -> {
                     val now = System.currentTimeMillis()
+                    val fadeVolume = intent.getBooleanExtra(EXTRA_FADE, true)
                     val plan = if (intent.getBooleanExtra(EXTRA_EPISODE, false)) {
                         EpisodeEnd.start(controller.castNowPlaying.value, now) ?: return stopAfterForegroundStart()
                     } else {
@@ -160,17 +177,19 @@ class SleepTimerService : Service() {
                     stopFollowing()
                     releaseHolds()
                     val exact = SleepTimers.exactAllowed(this)
-                    SleepTimers.set(SleepTimerState(endsAt, exact, episode = plan != null))
+                    val isEpisode = plan != null
+                    SleepTimers.set(SleepTimerState(endsAt, exact, episode = isEpisode, fade = fadeVolume))
                     foreground()
                     if (plan != null) followEpisode(plan)
-                    if (SleepFade.phase(now, endsAt) != SleepFade.Phase.WAITING) {
+                    if (now >= SleepFade.wakeAt(endsAt, fade = fadeVolume, episode = isEpisode)) {
                         wake()
                     } else {
-                        schedule(endsAt)
+                        schedule(endsAt, fade = fadeVolume, episode = isEpisode)
                     }
                 }
                 ACTION_WAKE -> {
                     val endsAt = intent.getLongExtra(EXTRA_ENDS_AT, 0L)
+                    val fadeVolume = intent.getBooleanExtra(EXTRA_FADE, true)
                     val known = SleepTimers.state.value
                     if (endsAt <= 0L) {
                         return if (known != null) {
@@ -187,8 +206,8 @@ class SleepTimerService : Service() {
                     }
                     finishJob?.cancel()
                     finishJob = null
-                    // The process may have died meanwhile: the alarm carries the end, so the timer goes on.
-                    if (known == null) SleepTimers.set(SleepTimerState(endsAt, intent.getBooleanExtra(EXTRA_EXACT, true)))
+                    // The process may have died meanwhile: the alarm carries the end and fade choice, so the timer goes on.
+                    if (known == null) SleepTimers.set(SleepTimerState(endsAt, intent.getBooleanExtra(EXTRA_EXACT, true), fade = fadeVolume))
                     foreground()
                     wake()
                 }
@@ -201,11 +220,16 @@ class SleepTimerService : Service() {
         }
     }
 
-    /** Exact alarms arrived mid-timer: re-arm the fade's start exactly, or just say so once fading (the fade runs on its own clock). */
+    /** Exact alarms arrived mid-timer: re-arm the wake alarm exactly, or just say so once awake (the loop runs on its own clock). */
     internal fun upgradeExact() {
         val timer = SleepTimers.state.value ?: return
         if (!needsExactUpgrade(timer, SleepTimers.exactAllowed(this))) return
-        if (timer.fading(System.currentTimeMillis())) SleepTimers.update { it?.copy(exact = true) } else schedule(timer.endsAt)
+        val now = System.currentTimeMillis()
+        if (timer.fading(now) || now >= SleepFade.wakeAt(timer.endsAt, timer.fade, timer.episode)) {
+            SleepTimers.update { it?.copy(exact = true) }
+        } else {
+            schedule(timer.endsAt, timer.fade, timer.episode)
+        }
         foreground()
     }
 
@@ -213,11 +237,11 @@ class SleepTimerService : Service() {
     internal fun wake() {
         val timer = SleepTimers.state.value ?: return finish()
         val now = System.currentTimeMillis()
-        if (!timer.fading(now)) {
-            val start = SleepFade.fadeStartsAt(timer.endsAt)
-            // Woken early (rare): another alarm unless the fade is a moment away.
+        val start = SleepFade.wakeAt(timer.endsAt, timer.fade, timer.episode)
+        if (now < start) {
+            // Woken early (rare): another alarm unless the wake instant is a moment away.
             if (start - now > EARLY_SLACK_MS) {
-                schedule(timer.endsAt)
+                schedule(timer.endsAt, timer.fade, timer.episode)
                 return
             }
         }
@@ -268,28 +292,32 @@ class SleepTimerService : Service() {
         step.why?.let { AppLog.events.record(EventLog.Kind.CAST, EpisodeEnd.logLine(it, plan.endsAt, step.plan.endsAt, now)) }
         if (step.plan.endsAt == plan.endsAt) return
         SleepTimers.update { it?.copy(endsAt = step.plan.endsAt) }
-        // While fading the loop reads the new end itself; otherwise the alarm moves with it (a past
-        // fade start fires at once, which is how a sooner end starts the fade).
-        if (fade?.isActive != true) schedule(step.plan.endsAt)
+        // While awake in the final window the loop reads the new end itself; otherwise the alarm
+        // moves with it (a past wake instant fires at once, which is how a sooner end starts it).
+        val fadeVolume = SleepTimers.state.value?.fade ?: true
+        if (fade?.isActive != true) schedule(step.plan.endsAt, fade = fadeVolume, episode = true)
         foreground()
     }
 
     private suspend fun runFade() {
         while (true) {
             if (episode != null) replanEpisode()
-            val endsAt = SleepTimers.state.value?.endsAt ?: return
+            val timer = SleepTimers.state.value ?: return
+            val endsAt = timer.endsAt
             val now = System.currentTimeMillis()
             val s = controller.state.value
             val barOnline = s.links.bar == Link.ONLINE
-            when (val step = sleepStep(now, endsAt, SleepTimers.state.value?.startVolume, s.volume, barOnline)) {
+            when (val step = sleepStep(now, endsAt, timer.startVolume, s.volume, barOnline, fade = timer.fade)) {
                 SleepStep.Wait -> if (episode != null) {
                     // An episode end moved out of the fade (a pause, a jump back): the level the fade
                     // took goes back, and the timer waits for its new fade start.
-                    val start = SleepTimers.state.value?.startVolume
-                    SleepFade.restoreOnCancel(start, s.volume)?.takeIf { barOnline }?.let { controller.setVolume(it, VolumeSource.QUICK) }
+                    val start = timer.startVolume
+                    if (timer.fade) {
+                        SleepFade.restoreOnCancel(start, s.volume)?.takeIf { barOnline }?.let { controller.setVolume(it, VolumeSource.QUICK) }
+                    }
                     SleepTimers.update { it?.copy(startVolume = null) }
                     releaseHolds()
-                    schedule(endsAt)
+                    schedule(endsAt, fade = timer.fade, episode = true)
                     foreground()
                     return
                 } else {
@@ -333,9 +361,25 @@ class SleepTimerService : Service() {
                 )
             }
         }
+        val timer = SleepTimers.state.value
+        val finalVolume = controller.state.value.volume
         controller.powerOffAndAwait(PowerTarget.BOTH)
         // Brief flush so socket buffers drain before releasing the hold.
         delay(500L)
+        // Remember the pre-fade level after shutdown so SleepRestoreRunner puts it back on next power-on.
+        val startVolume = timer?.startVolume
+        if (timer != null && timer.fade && startVolume != null) {
+            val fadedTo = finalVolume ?: SleepFade.DEFAULT_FLOOR
+            if (fadedTo < startVolume) {
+                controller.rememberSleepRestore(
+                    SleepVolumeRestore(
+                        startVolume = startVolume,
+                        fadedTo = fadedTo,
+                        armedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
         finish()
     }
 
@@ -419,21 +463,21 @@ class SleepTimerService : Service() {
         }
     }
 
-    private fun schedule(endsAt: Long) {
+    private fun schedule(endsAt: Long, fade: Boolean, episode: Boolean) {
         val alarms = getSystemService(AlarmManager::class.java)
-        val at = SleepFade.fadeStartsAt(endsAt)
+        val at = SleepFade.wakeAt(endsAt, fade = fade, episode = episode)
         var scheduledExact = SleepTimers.exactAllowed(this)
         try {
             if (scheduledExact) {
-                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = true))
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = true, fade = fade))
             } else {
-                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = false))
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = false, fade = fade))
             }
         } catch (e: SecurityException) {
             // Exact alarms revoked between the check and the call: the inexact one still goes.
             Log.w(TAG, "exact alarm refused", e)
             scheduledExact = false
-            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = false))
+            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmIntent(this, endsAt, exact = false, fade = fade))
         }
         SleepTimers.update { it?.copy(exact = scheduledExact) }
     }
@@ -456,6 +500,7 @@ class SleepTimerService : Service() {
             timer.fading(System.currentTimeMillis()) -> getString(R.string.gentle_off_fading)
             timer.episode -> getString(R.string.gentle_off_episode_notification)
             !timer.exact -> getString(R.string.gentle_off_late)
+            !timer.fade -> getString(R.string.gentle_off_notification_no_fade)
             else -> getString(R.string.gentle_off_notification_text)
         }
         val cancel = PendingIntent.getService(this, REQUEST_CANCEL, intent(this, ACTION_CANCEL), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -492,6 +537,7 @@ class SleepTimerService : Service() {
         const val EXTRA_ENDS_AT = "ends_at"
         const val EXTRA_EXACT = "exact"
         const val EXTRA_EPISODE = "episode"
+        const val EXTRA_FADE = "fade"
         const val CHANNEL_ID = "switch_off_timer"
         private const val NOTIFICATION_ID = 0x5A20
         private const val REQUEST_ALARM = 0x5A21
@@ -549,10 +595,13 @@ class SleepTimerService : Service() {
 
         fun intent(context: Context, action: String): Intent = Intent(context, SleepTimerService::class.java).setAction(action)
 
-        private fun alarmIntent(context: Context, endsAt: Long, exact: Boolean): PendingIntent = PendingIntent.getBroadcast(
+        private fun alarmIntent(context: Context, endsAt: Long, exact: Boolean, fade: Boolean = true): PendingIntent = PendingIntent.getBroadcast(
             context,
             REQUEST_ALARM,
-            Intent(context, SleepTimerAlarmReceiver::class.java).putExtra(EXTRA_ENDS_AT, endsAt).putExtra(EXTRA_EXACT, exact),
+            Intent(context, SleepTimerAlarmReceiver::class.java)
+                .putExtra(EXTRA_ENDS_AT, endsAt)
+                .putExtra(EXTRA_EXACT, exact)
+                .putExtra(EXTRA_FADE, fade),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
@@ -576,9 +625,10 @@ class SleepTimerService : Service() {
 }
 
 /**
- * The alarm at the fade's start. A live service takes it in-process; otherwise the service starts
- * from the alarm, which an exact alarm allows from the background. An inexact one may not: then the
- * timer is lost with the process, and the start failure is logged rather than crashing.
+ * The alarm at the fade's start (or the end when fade is off). A live service takes it in-process;
+ * otherwise the service starts from the alarm, which an exact alarm allows from the background. An
+ * inexact one may not: then the timer is lost with the process, and the start failure is logged
+ * rather than crashing.
  */
 class SleepTimerAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -593,6 +643,7 @@ class SleepTimerAlarmReceiver : BroadcastReceiver() {
         val wake = SleepTimerService.intent(context, SleepTimerService.ACTION_WAKE)
             .putExtra(SleepTimerService.EXTRA_ENDS_AT, endsAt)
             .putExtra(SleepTimerService.EXTRA_EXACT, intent.getBooleanExtra(SleepTimerService.EXTRA_EXACT, true))
+            .putExtra(SleepTimerService.EXTRA_FADE, intent.getBooleanExtra(SleepTimerService.EXTRA_FADE, true))
         try {
             ContextCompat.startForegroundService(context, wake)
         } catch (e: IllegalStateException) {

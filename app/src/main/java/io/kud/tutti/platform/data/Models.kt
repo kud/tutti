@@ -148,6 +148,10 @@ data class AppPrefs(
     val nightHours: NightHoursPrefs = NightHoursPrefs(),
     /** The night window open on this phone, with what to put back at its end. Local: a timed state, like [tonightCap]. */
     val nightSession: io.kud.tutti.protocol.auto.NightHours.Session? = null,
+    /** Whether the gentle switch-off timer lowers the bar's volume over the last two minutes. Synced; on by default. */
+    val sleepFade: Boolean = true,
+    /** Volume lowered by the last gentle switch-off, to put back the next time the bar powers on. Local timed state. */
+    val sleepRestore: SleepVolumeRestore? = null,
 ) {
     /** Whether this feature's own switch is on. Exhaustive: a new [NonFreeFeature] needs its switch here. */
     fun optedIn(feature: NonFreeFeature): Boolean = when (feature) {
@@ -173,6 +177,14 @@ data class NightHoursPrefs(
     val start: Int = io.kud.tutti.protocol.auto.NightHours.DEFAULT_START,
     val end: Int = io.kud.tutti.protocol.auto.NightHours.DEFAULT_END,
 )
+
+/**
+ * Pending volume restore left by a faded switch-off: [startVolume] is where the fade began,
+ * [fadedTo] is the lowest level reached, and [armedAt] is when switch-off completed so the restore
+ * waits for the next power-on rather than firing during shutdown.
+ */
+@Serializable
+data class SleepVolumeRestore(val startVolume: Int, val fadedTo: Int, val armedAt: Long)
 
 /**
  * A ceiling on the bar's volume until [until] (wall-clock epoch ms), enforced like a scene's cap;
