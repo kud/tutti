@@ -128,4 +128,13 @@
     <string name="whats_new_0_3_6_crash_dialog_detail">N’affiche plus la fenêtre de plantage lorsqu’Android libère simplement le processus de tutti en arrière-plan.</string>
     <string name="whats_new_0_3_6_recovery">Reprise plus propre des certificats et champs texte</string>
     <string name="whats_new_0_3_6_recovery_detail">Ne redémarre que le lien dont le certificat a changé et referme automatiquement les champs texte TV obsolètes.</string>
+
+    <!-- 0.3.7 -->
+    <string name="whats_new_0_3_7_headline">Choisissez de baisser ou non le volume lors de l’extinction, gardez un plancher audible à 6 et retrouvez automatiquement le volume initial au rallumage suivant de la barre.</string>
+    <string name="whats_new_0_3_7_fade_toggle">Baisse du volume facultative à l’extinction</string>
+    <string name="whats_new_0_3_7_fade_toggle_detail">Activez ou coupez « Baisser le son » directement dans la carte d’extinction en douceur pour laisser le volume inchangé jusqu’à l’arrêt.</string>
+    <string name="whats_new_0_3_7_restore">Rétablissement automatique du volume au rallumage</string>
+    <string name="whats_new_0_3_7_restore_detail">Après une extinction avec baisse progressive, tutti retient le volume initial et le remet au rallumage suivant de la barre, sauf si vous l’avez déjà changé manuellement.</string>
+    <string name="whats_new_0_3_7_floor">Plancher audible à 6</string>
+    <string name="whats_new_0_3_7_floor_detail">La baisse sur deux minutes s’arrête désormais à 6 au lieu de 1 afin de pouvoir finir un épisode ; une barre déjà à 6 ou en dessous reste intacte.</string>
 </resources>

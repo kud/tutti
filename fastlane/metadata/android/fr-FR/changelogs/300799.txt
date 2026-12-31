@@ -1,0 +1,1 @@
+Nouveau en 0.3.7 : choix de baisser ou non le volume lors de l’extinction programmée (interrupteur dans la feuille Marche / arrêt), plancher de descente relevé à 6 au lieu de 1 pour pouvoir finir un épisode, et rétablissement automatique du volume initial au rallumage suivant de la barre de son.
