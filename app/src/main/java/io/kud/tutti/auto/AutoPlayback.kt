@@ -85,7 +85,7 @@ class AutoPlayback @Inject constructor(
                 AppLog.events.record(EventLog.Kind.AUTO, decision.why)
                 val s = controller.state.value
                 // The bar starts low before the TV plays, then climbs back to where it was.
-                val level = s.volume?.takeIf { s.bar.connected }
+                val level = s.volume?.takeIf { s.bar.connected && !s.soundOnTv }
                 coroutineScope {
                     val fade = level?.let { target ->
                         async { withTimeoutOrNull(FADE_AWAIT_MS) { controller.fadeBarBackTo(target) } == true }

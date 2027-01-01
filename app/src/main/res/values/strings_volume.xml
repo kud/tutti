@@ -12,6 +12,7 @@
     <string name="volume_sheet_up">Raise by one</string>
     <string name="volume_sheet_guard_note">Above %1$d, tutti asks first.</string>
     <string name="volume_sheet_unreachable">%1$s unreachable: the level can\'t be set now.</string>
+    <string name="volume_sheet_on_tv">The sound comes out of the TV’s speakers. Saved levels and the cap for tonight are the soundbar’s.</string>
     <string name="volume_sheet_no_bar">No soundbar added: the rail and this sheet drive the bar.</string>
     <string name="volume_presets_title">Saved levels</string>
     <string name="volume_preset_empty">Save %1$d here</string>

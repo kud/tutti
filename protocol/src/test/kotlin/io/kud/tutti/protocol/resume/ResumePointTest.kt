@@ -85,6 +85,49 @@ class ResumePointTest {
         assertFalse(point.validAt(ResumePoint.KEEP_MS))
     }
 
+    private fun tracked(vararg looks: Pair<Long, ResumeLook>): ResumeTracker =
+        looks.fold(ResumeTracker()) { tracker, (at, look) -> tracker.look(look, at).first }
+
+    @Test fun `a switch-off nobody saw is offered from what was written while the TV was on`() {
+        val written = tracked(0L to on(films)).lastSeen(1_000L)!!
+        assertEquals(ResumeRecord(seen = ResumePoint(packageName = films, seenAt = 0L), seenOn = true), written)
+        val (_, change) = ResumeTracker.restored(written.at(60_000L)).look(off, 60_000L)
+        assertEquals(films, (change as ResumeChange.Keep).point.packageName)
+    }
+
+    @Test fun `what is written never names a video`() {
+        val written = tracked(0L to on(youTube, cast(0L))).lastSeen(1_000L)!!
+        assertEquals(youTube, written.seen?.packageName)
+        assertNull(written.seen?.videoId)
+        assertNull(written.seen?.positionSec)
+        assertEquals("ResumeRecord(redacted)", written.toString())
+    }
+
+    @Test fun `last seen at home, a missed switch-off drops the older point`() {
+        val written = tracked(0L to on(films), 1_000L to on(home), 15_000L to on(home)).lastSeen(15_000L)!!
+        assertEquals(ResumeRecord(seenOn = true), written)
+        assertEquals(ResumeChange.Drop, ResumeTracker.restored(written).look(off, 60_000L).second)
+    }
+
+    @Test fun `home as the link drops is the TV going off, however late that is learnt`() {
+        assertEquals(films, kept(0L to on(films), 1_000L to on(home), 2_000L to silent, 90_000L to off).packageName)
+    }
+
+    @Test fun `a day later nothing is read back`() {
+        val record = ResumeRecord(ResumePoint(packageName = films, seenAt = 0L), ResumePoint(packageName = films, seenAt = 0L), seenOn = true)
+        assertEquals(record, record.at(ResumePoint.KEEP_MS - 1))
+        assertTrue(record.at(ResumePoint.KEEP_MS).empty)
+        assertEquals(ResumeChange.None, ResumeTracker.restored(record.at(ResumePoint.KEEP_MS)).look(off, ResumePoint.KEEP_MS).second)
+    }
+
+    @Test fun `the file is written for another place, or the same one much later`() {
+        fun seen(app: String, at: Long) = ResumeRecord(seen = ResumePoint(packageName = app, seenAt = at), seenOn = true)
+        assertFalse(ResumeTracker.worthWriting(seen(films, 0L), seen(films, 15_000L)))
+        assertTrue(ResumeTracker.worthWriting(seen(films, 0L), seen(films, ResumeTracker.REWRITE_MS)))
+        assertTrue(ResumeTracker.worthWriting(seen(films, 0L), seen(youTube, 1L)))
+        assertTrue(ResumeTracker.worthWriting(seen(films, 0L), ResumeRecord()))
+    }
+
     @Test fun `neither the point nor a launch trace names the video`() {
         val point = kept(0L to on(youTube, cast(0L)), 1_000L to off)
         assertFalse(id in point.toString())

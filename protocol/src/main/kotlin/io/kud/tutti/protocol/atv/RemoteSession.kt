@@ -11,7 +11,7 @@ data class TvVolume(val level: Int, val max: Int, val muted: Boolean)
  */
 fun RemoteState.disconnected(): RemoteState =
     copy(
-        ready = false, ime = null, imeEchoes = emptyList(), powered = null, volume = null,
+        ready = false, ime = null, imeEchoes = emptyList(), powered = null, volume = null, appHeard = false,
         imeCounterOwn = false, fieldCounterOwn = false,
         ownImeCounter = null, ownFieldCounter = null, echoImeCounter = null, echoFieldCounter = null,
     ).fieldGone()
@@ -67,6 +67,8 @@ data class RemoteState(
     val volume: TvVolume? = null,
     /** Foreground app package, from `RemoteImeKeyInject.app_info.app_package`. */
     val currentApp: String? = null,
+    /** The TV said [currentApp] on this connection; false while it is only remembered from an earlier one. */
+    val appHeard: Boolean = false,
     /** Non-null while the TV reports a focused text field: the keyboard opens. */
     val ime: ImeField? = null,
     val imeCounter: Int = 0,
@@ -217,6 +219,7 @@ class RemoteSession(private val deviceInfo: ClientDeviceInfo = ClientDeviceInfo(
             val base = if (moved) state.fieldGone() else state
             val counted = base.copy(
                 currentApp = app ?: state.currentApp,
+                appHeard = state.appHeard || app != null,
                 ime = ime,
                 imeEchoes = if (moved) emptyList() else state.imeEchoes,
                 imeCounter = imeCounter,

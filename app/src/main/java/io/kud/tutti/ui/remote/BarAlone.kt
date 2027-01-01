@@ -14,7 +14,7 @@ import io.kud.tutti.protocol.theatre.TheatreFeature
 data class BarAlone(val input: String, val tvAsleep: Boolean)
 
 /** The bar's own sources: what it can play with the TV asleep. "tv" and "hdmi1" need the TV. */
-val BarOwnSources: Set<String> = setOf("bluetooth", "airplay2", "spotify")
+val BarOwnSources: Set<String> = io.kud.tutti.protocol.sound.SoundRoute.BAR_OWN_SOURCES
 
 /**
  * Active when the TV is in standby ([tvPowered] false) or out of reach ([tvLink] unreachable),

@@ -72,8 +72,8 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Vertical rail on the right edge: the soundbar's absolute volume (0–100), the second loudest
- * element. Dragging anywhere moves the level relatively (a stray tap never jumps the volume);
+ * Vertical rail on the right edge: the soundbar's absolute volume (0–100), or the TV's own while
+ * its sound comes out of its speakers ([onTv], on [max]'s scale), the second loudest element. Dragging anywhere moves the level relatively (a stray tap never jumps the volume);
  * a tick per step, and the controller's bump at 0, 100 or the scene's cap.
  *
  * Three states, told apart by shape as well as colour: connected (the level's number under + and
@@ -115,6 +115,10 @@ fun VolumeRail(
     onOpenLevel: (() -> Unit)? = null,
     /** Levels felt as a detent rather than a tick ([TuttiUiState.volumeLandmarks]). */
     landmarks: List<Int> = emptyList(),
+    /** The top of the scale: the bar's 100, or the TV's own. */
+    max: Int = TuttiController.MAX_VOLUME,
+    /** The rail drives the TV's own speakers, not the bar ([TuttiUiState.soundOnTv]). */
+    onTv: Boolean = false,
 ) {
     val haptics = rememberHaptics()
     val currentGuard by rememberUpdatedState(guardLine)
@@ -123,6 +127,7 @@ fun VolumeRail(
     var railHeight by remember { mutableIntStateOf(0) }
     val currentVolume by rememberUpdatedState(volume)
     val currentCap by rememberUpdatedState(cap)
+    val top by rememberUpdatedState(max)
     val setVolume by rememberUpdatedState(onVolume)
     val toggleMute by rememberUpdatedState(onMute)
     val stepBy by rememberUpdatedState(onStep)
@@ -139,7 +144,7 @@ fun VolumeRail(
         label = "railWidth",
     )
     val shown = if (connected) dragLevel ?: volume else null
-    val fraction by animateFloatAsState((shown ?: 0) / TuttiController.MAX_VOLUME.toFloat(), snappyOrFade(), label = "volume")
+    val fraction by animateFloatAsState((shown ?: 0) / max.toFloat(), snappyOrFade(), label = "volume")
     val scheme = MaterialTheme.colorScheme
     // An amount, not an "on": the fill wears secondary like the other gauges, never the accent
     // (Erwann, 2026-10-30: « You can change the colour to make it like other but that's it »).
@@ -147,12 +152,12 @@ fun VolumeRail(
     val onFill = if (muted) scheme.surface else scheme.onSecondary
     val capColor = scheme.tertiary
     val hatch = onFill.copy(alpha = HATCH_ALPHA)
-    val label = stringResource(R.string.volume_label)
+    val label = stringResource(if (onTv) R.string.volume_label_tv else R.string.volume_label)
     val openLabel = stringResource(R.string.volume_open_sheet)
     val openLevel by rememberUpdatedState(onOpenLevel)
     val state = when {
         !connected && canStep -> stringResource(R.string.volume_state_tv_fallback)
-        !connected -> stringResource(R.string.volume_state_disconnected)
+        !connected -> stringResource(if (onTv) R.string.volume_state_tv_disconnected else R.string.volume_state_disconnected)
         shown == null -> stringResource(R.string.volume_state_unknown)
         muted -> stringResource(R.string.volume_state_muted, shown)
         else -> shown.toString()
@@ -180,7 +185,7 @@ fun VolumeRail(
             return@step
         }
         val now = currentVolume ?: return@step
-        val ceiling = wallFor(currentCap, currentGuard, now)
+        val ceiling = wallFor(currentCap ?: max, currentGuard, now)
         val next = VolumeSteps.step(now, delta, ceiling)
         val feel = VolumeSteps.feel(now, next, ceiling, currentLandmarks)
         if (feel == StepFeel.DETENT) {
@@ -219,7 +224,7 @@ fun VolumeRail(
                     contentDescription = label
                     stateDescription = state
                     if (connected && shown != null) {
-                        progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..(currentCap ?: TuttiController.MAX_VOLUME).toFloat())
+                        progressBarRangeInfo = ProgressBarRangeInfo(shown.toFloat(), 0f..(currentCap ?: max).toFloat())
                         setProgress { target ->
                             setVolume(target.roundToInt())
                             true
@@ -235,13 +240,13 @@ fun VolumeRail(
                     drawContent()
                     val c = currentCap
                     if (c != null && connected) {
-                        val y = size.height * (1f - c / TuttiController.MAX_VOLUME.toFloat())
+                        val y = size.height * (1f - c / max.toFloat())
                         val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))
                         val width = (if (onCap) 3.dp else 2.dp).toPx()
                         drawLine(capColor, Offset(10.dp.toPx(), y), Offset(size.width - 10.dp.toPx(), y), strokeWidth = width, pathEffect = dash)
                     }
                 }
-                .pointerInput(connected, haptics) {
+                .pointerInput(connected, onTv, haptics) {
                     if (!connected) return@pointerInput
                     var start = 0
                     var travelled = 0f
@@ -264,8 +269,8 @@ fun VolumeRail(
                         onVerticalDrag = { change, dy ->
                             change.consume()
                             travelled -= dy
-                            val ceiling = currentCap ?: TuttiController.MAX_VOLUME
-                            val wanted = VolumeSteps.level(start, travelled / size.height, TuttiController.MAX_VOLUME * SENSITIVITY, ceiling)
+                            val ceiling = currentCap ?: top
+                            val wanted = VolumeSteps.level(start, travelled / size.height, top * SENSITIVITY, ceiling)
                             // The guard's line is a wall the finger can't drag through: the rail stops on
                             // it and the controller asks (it hears every level the finger asks for).
                             val wall = wallFor(ceiling, currentGuard, start)

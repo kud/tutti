@@ -63,7 +63,7 @@ class ControllerQuickControls @Inject constructor(
     override suspend fun volumeDown() = step(-1)
 
     private suspend fun step(delta: Int) = held {
-        if (onBar()) {
+        if (barAdded()) {
             controller.volumeStep(delta, VolumeSource.QUICK)
         } else {
             controller.key(if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN)
@@ -71,7 +71,7 @@ class ControllerQuickControls @Inject constructor(
     }
 
     override suspend fun setVolume(level: Int) = held {
-        if (onBar()) {
+        if (barAdded()) {
             controller.setVolume(level, VolumeSource.QUICK)
         } else {
             // The remote link has no absolute volume: walk there in key presses, bounded.
@@ -82,15 +82,18 @@ class ControllerQuickControls @Inject constructor(
     }
 
     override suspend fun toggleMute() = held {
-        if (onBar()) controller.toggleMute() else controller.key(V2Key.VOLUME_MUTE)
+        if (barAdded()) controller.toggleMute() else controller.key(V2Key.VOLUME_MUTE)
     }
 
     override suspend fun playPause() = held(onTv = true) { controller.key(V2Key.MEDIA_PLAY_PAUSE) }
 
     override suspend fun mediaKey(keyCode: Int) = held(onTv = true) { controller.key(keyCode) }
 
-    /** The bar takes volume whenever one is configured, else the TV (CLAUDE.md: one rule for every surface). */
-    private fun onBar(): Boolean = controller.state.value.devices.bar != null
+    /** With a bar, the controller's one rule says which device the volume drives (the one that plays); without, the TV. */
+    private fun barAdded(): Boolean = controller.state.value.devices.bar != null
+
+    /** The bar is what the volume drives now: one is configured, and the TV isn't playing on its own speakers. */
+    private fun onBar(): Boolean = controller.state.value.let { it.devices.bar != null && !it.soundOnTv }
 
     override suspend fun applyScene(id: String) = held {
         // Subscribed before the scene starts, so a scene that finishes at once is not missed.
@@ -135,17 +138,19 @@ class ControllerQuickControls @Inject constructor(
     private fun TuttiUiState.toQuick(): QuickState {
         val active = activeScene
         val hasBar = devices.bar != null
-        val tvVolume = remote.volume
+        // The bar, unless the sound comes out of the TV's own speakers: then the level is the TV's.
+        val onBar = hasBar && !soundOnTv
+        val tvVolume = tvLevel
         val app = remote.currentApp
         return QuickState(
             // The bar's link when one is configured (volume needs it), else the TV's remote link.
-            connected = (if (hasBar) links.bar else links.tv) == Link.ONLINE,
+            connected = (if (onBar) links.bar else links.tv) == Link.ONLINE,
             configured = hasBar || devices.tv != null,
             power = powered == true,
             volume = volume ?: 0,
             volumeLimit = volumeCap ?: 100,
-            guardLine = volumeGuardLine.takeIf { hasBar },
-            guardHeld = volumeGuardNotice && hasBar && volumeGuardLine != null,
+            guardLine = volumeGuardLine.takeIf { onBar },
+            guardHeld = volumeGuardNotice && onBar && volumeGuardLine != null,
             muted = muted,
             activeSceneId = active?.scene?.id,
             activeSceneModified = active?.status == SceneStatus.MODIFIED,
@@ -153,7 +158,7 @@ class ControllerQuickControls @Inject constructor(
             vibration = prefs.vibrationLevel,
             keySounds = prefs.keySounds,
             level = audioLevelOf(
-                barConfigured = hasBar,
+                barConfigured = onBar,
                 // Only a level the bar has reported (or that we just set): before that, unknown, never 0.
                 barVolume = volume.takeIf { bar.connected },
                 barMax = volumeCap ?: TuttiController.MAX_VOLUME,

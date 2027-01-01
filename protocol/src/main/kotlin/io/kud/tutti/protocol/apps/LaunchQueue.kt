@@ -99,10 +99,10 @@ object LaunchQueue {
     const val SENT_GRACE_MS = 5_000L
 
     /**
-     * How long a launch waits on the TV's wake: the wake's own 12 s to reach it, 2 s for it to
-     * say it is on, and a moment for the screen to settle. Past it the launch is dropped, said.
+     * How long a launch waits on the TV's wake: the wake's own 12 s to reach it, 4 s for it to
+     * light up and say it is on, and a moment for the screen to settle. Past it the launch is dropped, said.
      */
-    const val WAKE_MS = 16_000L
+    const val WAKE_MS = 18_000L
 
     fun tap(book: LaunchBook, packageName: String, link: LaunchLink, now: Long): LaunchStep {
         if (book.pending?.packageName == packageName) return LaunchStep(book, listOf(LaunchEffect.Repeat(packageName)))

@@ -78,6 +78,8 @@ fun barReason(state: TuttiUiState, feature: TheatreFeature): String? = when {
 /** One line for the peek: what is on right now. */
 @Composable
 fun soundSummary(state: TuttiUiState): String {
+    // The bar's settings change nothing he hears while the TV's own speakers play.
+    if (state.soundOnTv) return stringResource(R.string.tv_output_speaker)
     if (!state.bar.connected) return barReason(state, TheatreFeature.SOUND_FIELD).orEmpty()
     val on = listOf(TheatreFeature.SOUND_FIELD, TheatreFeature.VOICE, TheatreFeature.NIGHT, TheatreFeature.SPATIAL_360, TheatreFeature.AUTO_VOLUME)
         .filter { state.bar.isOn(it) == true }
@@ -89,7 +91,7 @@ fun soundSummary(state: TuttiUiState): String {
 }
 
 /**
- * The "Son" sheet: large toggles (sound field, voice, night, DRC, auto volume, IMAX,
+ * The "Son" sheet: where the sound comes out (soundbar or TV), then the bar's own: large toggles (sound field, voice, night, DRC, auto volume, IMAX,
  * 360 Spatial), bass and rear sliders, Voice Zoom 3 only if the bar answered the probe,
  * and the BRAVIA Connect deep link for calibration. Shown only with a bar ([soundSheetShown]).
  */
@@ -118,6 +120,8 @@ fun SoundSheet(
     // after the first change, each beside the control it names.
     val hint = rememberGestureHint(controller)
     var toggles by remember { mutableIntStateOf(0) }
+    // His own remote can have moved the sound since the last poll.
+    LaunchedEffect(peeking) { if (!peeking) controller.refreshSoundOutput() }
     val layout = soundSheetLayout(state.voiceZoomAvailable)
     explaining?.let { ExplainSheet(it, layout, onDismiss = { explaining = null }) }
     // The title line is the sheet's pinned header: folded, it is the whole peek; open, it stays put
@@ -155,6 +159,7 @@ fun SoundSheet(
                 .then(if (peeking) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
             Spacer(Modifier.height(4.dp))
+            SoundOutputRow(state, controller, onHelp = { explaining = SoundSection.Output }, pinner = pinner)
             BarInputRow(
                 state,
                 controller,

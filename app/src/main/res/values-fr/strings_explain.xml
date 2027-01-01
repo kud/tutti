@@ -15,5 +15,6 @@
     <string name="explain_bass">Monte ou baisse les graves.</string>
     <string name="explain_rear">Le volume des enceintes arrière, s’il y en a.</string>
     <string name="explain_voice_zoom_level">De combien Voice Zoom 3 monte ou baisse les voix.</string>
+    <string name="explain_sound_output">Par où sort le son de la TV : la barre de son, ou les haut-parleurs de la TV. Le volume suit : le rail, la coupure du son et les touches de volume du téléphone règlent celle qui joue. La barre ne revient jamais plus fort qu’avant.</string>
     <string name="explain_input">Ce que joue la barre : la TV, l’appareil branché en HDMI, ou un téléphone via Spotify Connect, Bluetooth ou AirPlay.</string>
 </resources>

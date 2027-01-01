@@ -156,7 +156,31 @@ data class TvState(
     /** The picture modes the TV offers now (its `pictureMode` candidates), from the same poll; empty until read. */
     val pictureModes: List<String> = emptyList(),
     val settings: TvSettingsState = TvSettingsState(),
+    /** Where the sound comes out (`outputTerminal`) as the TV reports it; null when it can't, or hasn't yet. */
+    val soundOutput: String? = null,
+    /** The output just asked for, until the TV has taken or refused it. */
+    val soundOutputAsked: String? = null,
 )
+
+/** The TV's own volume, on its own scale. */
+data class TvLevel(val level: Int, val max: Int, val muted: Boolean)
+
+/** What the volume rail shows and drives: the bar, or the TV while its sound comes out of its own speakers. */
+data class RailLevel(
+    val onTv: Boolean,
+    /** An absolute level can be set; else only steps, while [canStep]. */
+    val live: Boolean,
+    val canStep: Boolean,
+    val level: Int?,
+    val max: Int,
+    val cap: Int?,
+    val muted: Boolean,
+    val guardLine: Int?,
+    val landmarks: List<Int>,
+) {
+    /** The level, only where it is a live one. */
+    val shown: Int? get() = level.takeIf { live }
+}
 
 enum class SceneStatus { IDLE, ACTIVE, MODIFIED }
 
@@ -250,7 +274,11 @@ data class TuttiUiState(
     val voiceZoomAvailable: Boolean = false,
     val scenes: List<SceneUi> = emptyList(),
     val profiles: List<AppProfile> = emptyList(),
-    /** Soundbar volume 0..100, optimistic. */
+    /** The volume drives the TV: a bar is set up, and the TV's sound comes out of its own speakers ([io.kud.tutti.protocol.sound.SoundRoute]). */
+    val soundOnTv: Boolean = false,
+    /** The TV's own volume, optimistic; null while unknown (it reports no range while the bar plays). */
+    val tvLevel: TvLevel? = null,
+    /** Soundbar volume 0..100, optimistic: always the bar's, wherever the sound comes out. */
     val volume: Int? = null,
     /**
      * The effective ceiling: the lower of the active scene's cap (Nuit: 20) and the cap for tonight
@@ -306,10 +334,28 @@ data class TuttiUiState(
     val ipControl: Boolean get() = links.rest == Link.ONLINE
 
     /**
-     * Muted as the bar says now: false once it drops, never the remembered value (the reducer keeps
-     * `confirmed` across a drop). The tile, widget, notification and overlay all read this one.
+     * Muted as the device that plays says now, the bar or the TV ([soundOnTv]): false once it drops,
+     * never the remembered value (the reducer keeps `confirmed` across a drop). The tile, widget,
+     * notification and overlay all read this one.
      */
-    val muted: Boolean get() = bar.liveOn(TheatreFeature.MUTE) == true
+    val muted: Boolean get() = if (soundOnTv) tvLevel?.muted == true else bar.liveOn(TheatreFeature.MUTE) == true
+
+    /** The caps, the guard and the saved levels are all on the bar's scale, so the TV's rail has none. */
+    val rail: RailLevel
+        get() = if (soundOnTv) {
+            val up = links.tv == Link.ONLINE
+            RailLevel(
+                onTv = true, live = up && tvLevel != null, canStep = up || ipControl,
+                level = tvLevel?.level, max = tvLevel?.max ?: TuttiController.MAX_VOLUME,
+                cap = null, muted = muted, guardLine = null, landmarks = emptyList(),
+            )
+        } else {
+            RailLevel(
+                onTv = false, live = bar.connected, canStep = bar.connected || links.tv == Link.ONLINE,
+                level = volume, max = TuttiController.MAX_VOLUME,
+                cap = volumeCap, muted = muted, guardLine = volumeGuardLine, landmarks = volumeLandmarks,
+            )
+        }
 
     val activeScene: SceneUi? get() = scenes.firstOrNull { it.status != SceneStatus.IDLE }
 
