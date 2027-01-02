@@ -84,7 +84,7 @@
             </intent-filter>
         </activity>
 
-        <!-- ===== quick access: components (begin) — io.kud.tutti.quick ===== -->
+        <!-- ===== quick access: components (begin) — app.beansontoast.tutti.quick ===== -->
         <!-- Long-press on the Quick Settings tile opens the app. Must follow .MainActivity. -->
         <activity-alias
             android:name=".quick.tile.QuickTilePreferences"

@@ -8,7 +8,7 @@
 syntax = "proto2";
 package cast_channel;
 
-option java_package = "io.kud.tutti.protocol.cast.proto";
+option java_package = "app.beansontoast.tutti.protocol.cast.proto";
 
 message CastMessage {
   enum ProtocolVersion {
