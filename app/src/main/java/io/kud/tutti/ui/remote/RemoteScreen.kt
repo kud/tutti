@@ -648,6 +648,7 @@ fun RemoteScreen(
                         landmarks = shown.landmarks,
                         max = shown.max,
                         onTv = shown.onTv,
+                        outputSure = shown.outputSure,
                         onOpenLevel = {
                             haptics.click()
                             volumeSheet = true

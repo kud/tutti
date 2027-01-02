@@ -168,7 +168,19 @@ YouTube's link, its video and second, goes before them all when YouTube is not i
 
 ## Where the sound comes out (2027-01-01)
 
-`audio.setSoundSettings` `outputTerminal`, `audioSystem` or `speaker`. Each poll of an awake TV reads `getSoundSettings` when the TV lists it. `SoundRoute.volumeOnTv` (`:protocol`) decides what the volume drives; `AppPrefs.tvSoundOutput` (this phone only) remembers the last output read or accepted, so the first press after a cold start is right. A change is read back up to three times, 600 ms apart; a TV that keeps its old output counts as a refusal. The TV's volume moves by its own volume keys, which follow its output whatever tutti believes, and absolute levels go by `setAudioVolume` (`target: speaker`) when IP control is up and the TV's reported scale is 0 to 100, else by keys. **Unverified on the XR80**: that it lists `getSoundSettings`, that it reports a volume range over Remote v2 once on its own speakers, `setAudioVolume`'s scale, and whether the bar changes level or input by itself when the sound comes back.
+The output can move without tutti (the TV's menu, its remote, a bar that drops off), and a volume that stays on the bar then turns up a silent device: it happened (Erwann, 2027-01-01). So the output is found out, never assumed from what tutti last set. `SoundTruth` (`:protocol`, tested) weighs every source, in this order:
+
+| Source | What it says | Weight |
+|---|---|---|
+| IP control `getSoundSettings`, `outputTerminal` | the output by name | Decides, while the TV is on and answering. Not in Sony's reference; read on every poll where the TV lists it |
+| Remote v2 `remote_set_volume_level` | level and range, pushed at once; `0/0` was seen while the sound goes to a bar | Decides alone only on a TV whose range was learnt, from the first source, to differ between the two outputs (`RangeMemory`, this run only). Its `player_model` field is not read: nothing says it names the output |
+| IP control `getVolumeInformation` | the TV's speakers' level; RPC 500 seen with `audioSystem` | Asked only when the first is silent. Decides only where it agrees with the range |
+| The bar (connected, power, input, return channel) | what the bar could be playing, not what the TV sends | Never decides. Its own source with the TV out of reach gives it the volume |
+| `AppPrefs.tvSoundOutput` (this phone only) | the last output read, accepted or chosen | Drives the volume when nothing above can tell, shown as not known |
+
+When two disagree the higher one wins. A change in the range or the bar asks the TV again at once, and once more 2.5 s later, instead of at the next 10 s poll. `SoundRoute.volumeOnTv` then decides what the volume drives. Each settled change writes one `sound:` line to the event log, and the diagnostic carries the current one ("sound output"): every source, the verdict and what the volume drives, no name or address.
+
+The output is set by `audio.setSoundSettings` `outputTerminal`, `audioSystem` or `speaker`. A change is read back up to three times, 600 ms apart; a TV that keeps its old output counts as a refusal. The TV's volume moves by its own volume keys, which follow its output whatever tutti believes, and absolute levels go by `setAudioVolume` (`target: speaker`) when IP control is up and the TV's reported scale is 0 to 100, else by keys. **Unverified on the XR80**: that `getSoundSettings` follows a change made in the TV's own menu, whether the Remote v2 range differs between its speakers and the bar, `setAudioVolume`'s scale, and whether the bar changes level or input by itself when the sound comes back.
 
 ## Gentle switch-off timer (decided, 2026-10-25; built in `:app` `sleep/`)
 

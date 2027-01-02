@@ -158,6 +158,10 @@ data class TvState(
     val settings: TvSettingsState = TvSettingsState(),
     /** Where the sound comes out (`outputTerminal`) as the TV reports it; null when it can't, or hasn't yet. */
     val soundOutput: String? = null,
+    /** `getVolumeInformation` for the TV's speakers: answered, or refused; asked only while [soundOutput] is unknown. */
+    val speakerAnswers: Boolean? = null,
+    /** What the remote link's volume says beside each output, learnt from this TV. */
+    val soundRanges: io.kud.tutti.protocol.sound.RangeMemory = io.kud.tutti.protocol.sound.RangeMemory(),
     /** The output just asked for, until the TV has taken or refused it. */
     val soundOutputAsked: String? = null,
 )
@@ -168,6 +172,8 @@ data class TvLevel(val level: Int, val max: Int, val muted: Boolean)
 /** What the volume rail shows and drives: the bar, or the TV while its sound comes out of its own speakers. */
 data class RailLevel(
     val onTv: Boolean,
+    /** Whether [onTv] is known, or only what was last chosen; null with a single device, where there is nothing to name. */
+    val outputSure: Boolean?,
     /** An absolute level can be set; else only steps, while [canStep]. */
     val live: Boolean,
     val canStep: Boolean,
@@ -274,6 +280,10 @@ data class TuttiUiState(
     val voiceZoomAvailable: Boolean = false,
     val scenes: List<SceneUi> = emptyList(),
     val profiles: List<AppProfile> = emptyList(),
+    /** Where the sound comes out, and whether that is known ([io.kud.tutti.protocol.sound.SoundTruth]). */
+    val sound: io.kud.tutti.protocol.sound.SoundVerdict = io.kud.tutti.protocol.sound.SoundVerdict(),
+    /** The device [soundOnTv] names is known to be the one that plays, not only the last one chosen. */
+    val soundSure: Boolean = false,
     /** The volume drives the TV: a bar is set up, and the TV's sound comes out of its own speakers ([io.kud.tutti.protocol.sound.SoundRoute]). */
     val soundOnTv: Boolean = false,
     /** The TV's own volume, optimistic; null while unknown (it reports no range while the bar plays). */
@@ -340,25 +350,21 @@ data class TuttiUiState(
      */
     val muted: Boolean get() = if (soundOnTv) tvLevel?.muted == true else bar.liveOn(TheatreFeature.MUTE) == true
 
-    /**
-     * [soundOnTv], and the TV itself bears it out: it reports that output, or a volume of its own.
-     * False while it rests on what was last chosen here, which his own remote may have undone.
-     */
-    val soundOnTvCertain: Boolean
-        get() = soundOnTv && (tvLevel != null || tv.soundOutput == io.kud.tutti.protocol.bravia.TvSetting.TERMINAL_SPEAKER)
+    /** [soundSure], or the TV shows a volume of its own to move: then the bar's cap has nothing to protect. */
+    val soundOnTvCertain: Boolean get() = soundOnTv && (soundSure || tvLevel != null)
 
     /** The caps, the guard and the saved levels are all on the bar's scale, so the TV's rail has none. */
     val rail: RailLevel
         get() = if (soundOnTv) {
             val up = links.tv == Link.ONLINE
             RailLevel(
-                onTv = true, live = up && tvLevel != null, canStep = up || ipControl,
+                onTv = true, outputSure = soundSure, live = up && tvLevel != null, canStep = up || ipControl,
                 level = tvLevel?.level, max = tvLevel?.max ?: TuttiController.MAX_VOLUME,
                 cap = null, muted = muted, guardLine = null, landmarks = emptyList(),
             )
         } else {
             RailLevel(
-                onTv = false, live = bar.connected, canStep = bar.connected || links.tv == Link.ONLINE,
+                onTv = false, outputSure = soundSure.takeIf { devices.tv != null && devices.bar != null }, live = bar.connected, canStep = bar.connected || links.tv == Link.ONLINE,
                 level = volume, max = TuttiController.MAX_VOLUME,
                 cap = volumeCap, muted = muted, guardLine = volumeGuardLine, landmarks = volumeLandmarks,
             )

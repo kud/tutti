@@ -5,7 +5,6 @@ import io.kud.tutti.controller.Links
 import io.kud.tutti.controller.TuttiUiState
 import io.kud.tutti.controller.TvLevel
 import io.kud.tutti.controller.TvState
-import io.kud.tutti.platform.data.AppPrefs
 import io.kud.tutti.platform.data.BarDevice
 import io.kud.tutti.platform.data.Devices
 import io.kud.tutti.platform.data.TvDevice
@@ -14,6 +13,7 @@ import io.kud.tutti.protocol.bravia.BraviaService
 import io.kud.tutti.protocol.bravia.Capabilities
 import io.kud.tutti.protocol.bravia.MethodInfo
 import io.kud.tutti.protocol.sound.SoundOutput
+import io.kud.tutti.protocol.sound.SoundVerdict
 import io.kud.tutti.protocol.theatre.TheatreFeature
 import io.kud.tutti.protocol.theatre.TheatreState
 import org.junit.Assert.assertEquals
@@ -37,38 +37,55 @@ class SoundOutputViewTest {
         volumeCap = 20,
     )
 
+    private fun knows(output: SoundOutput) = room.copy(sound = SoundVerdict(output, sure = true), soundSure = true, soundOnTv = output == SoundOutput.TV)
+
     @Test
-    fun `the TV's word is ticked`() {
-        assertEquals(SoundOutputView.Ready(SoundOutput.BAR), soundOutputView(room))
-        assertEquals(SoundOutputView.Ready(SoundOutput.TV), soundOutputView(room.copy(tv = room.tv.copy(soundOutput = "speaker"))))
+    fun `a known output is ticked`() {
+        assertEquals(SoundOutputView.Ready(SoundOutput.BAR), soundOutputView(knows(SoundOutput.BAR)))
+        assertEquals(SoundOutputView.Ready(SoundOutput.TV), soundOutputView(knows(SoundOutput.TV)))
     }
 
     @Test
     fun `a tap ticks at once, and the tick goes back with the ask`() {
-        val asked = room.copy(tv = room.tv.copy(soundOutputAsked = "speaker"))
+        val asked = knows(SoundOutput.BAR).let { it.copy(tv = it.tv.copy(soundOutputAsked = "speaker")) }
         assertEquals(SoundOutputView.Ready(SoundOutput.TV, asked = true), soundOutputView(asked))
         assertEquals(SoundOutputView.Ready(SoundOutput.BAR), soundOutputView(asked.copy(tv = asked.tv.copy(soundOutputAsked = null))))
     }
 
     @Test
-    fun `a TV that can't say has nothing ticked, only the last choice in words`() {
-        val mute = room.copy(tv = TvState(capabilities = caps("setSoundSettings")), prefs = AppPrefs(tvSoundOutput = "speaker"))
-        assertEquals(SoundOutputView.Ready(null, unreported = true, last = SoundOutput.TV), soundOutputView(mute))
+    fun `a TV that takes the setting and can't say has nothing ticked, only the last choice in words`() {
+        assertEquals(
+            SoundOutputView.Ready(null, unreported = true, last = SoundOutput.TV),
+            soundOutputView(room.copy(sound = SoundVerdict(SoundOutput.TV))),
+        )
     }
 
     @Test
     fun `another output is named, never passed off as one of the two`() {
-        assertEquals(SoundOutputView.Ready(null, other = "speaker_hdmi"), soundOutputView(room.copy(tv = room.tv.copy(soundOutput = "speaker_hdmi"))))
+        assertEquals(SoundOutputView.Ready(null, other = "speaker_hdmi"), soundOutputView(room.copy(sound = SoundVerdict(null, sure = true, other = "speaker_hdmi"))))
     }
 
     @Test
-    fun `hidden, to set up, or down, each for its own reason`() {
+    fun `a TV that can't be told still lets him say what the volume drives`() {
+        val said = SoundOutputView.Ready(SoundOutput.TV, unreported = true, last = SoundOutput.TV, local = true)
+        val unsure = room.copy(sound = SoundVerdict(SoundOutput.TV))
+        assertEquals(said, soundOutputView(unsure.copy(pskSet = false, links = unsure.links.copy(rest = Link.ABSENT))))
+        assertEquals(said, soundOutputView(unsure.copy(links = unsure.links.copy(rest = Link.UNREACHABLE))))
+        assertEquals(said, soundOutputView(unsure.copy(tv = unsure.tv.copy(pskRefused = true))))
+        assertEquals(said, soundOutputView(unsure.copy(tv = TvState(capabilities = caps("getSoundSettings")))))
+    }
+
+    @Test
+    fun `hidden without both devices, down with the TV off`() {
         assertEquals(SoundOutputView.Hidden, soundOutputView(room.copy(devices = room.devices.copy(bar = null))))
-        assertEquals(SoundOutputView.Hidden, soundOutputView(room.copy(tv = TvState(capabilities = caps("getSoundSettings")))))
-        assertEquals(SoundOutputView.SetUp, soundOutputView(room.copy(pskSet = false)))
-        assertEquals(SoundOutputView.SetUp, soundOutputView(room.copy(tv = room.tv.copy(pskRefused = true))))
-        assertEquals(SoundOutputView.Down(asleep = true), soundOutputView(room.copy(remote = RemoteState(powered = false))))
-        assertEquals(SoundOutputView.Down(asleep = false), soundOutputView(room.copy(links = room.links.copy(rest = Link.UNREACHABLE))))
+        assertEquals(SoundOutputView.Asleep, soundOutputView(room.copy(remote = RemoteState(powered = false))))
+    }
+
+    @Test
+    fun `the rail names a device only with two to tell apart, and says when it isn't sure`() {
+        assertEquals(true, knows(SoundOutput.TV).rail.outputSure)
+        assertEquals(false, room.copy(sound = SoundVerdict(SoundOutput.BAR)).rail.outputSure)
+        assertNull(room.copy(devices = room.devices.copy(tv = null)).rail.outputSure)
     }
 
     @Test
@@ -87,11 +104,11 @@ class SoundOutputViewTest {
     }
 
     @Test
-    fun `the last choice alone is not taken for the TV's word`() {
-        val remembered = room.copy(soundOnTv = true, tv = TvState(capabilities = caps("setSoundSettings")), prefs = AppPrefs(tvSoundOutput = "speaker"))
+    fun `the last choice alone does not lift the bar's cap`() {
+        val remembered = room.copy(soundOnTv = true, sound = SoundVerdict(SoundOutput.TV))
         assertFalse(remembered.soundOnTvCertain)
         assertTrue(remembered.copy(tvLevel = TvLevel(31, 100, muted = false)).soundOnTvCertain)
-        assertTrue(room.copy(soundOnTv = true, tv = room.tv.copy(soundOutput = "speaker")).soundOnTvCertain)
+        assertTrue(remembered.copy(soundSure = true).soundOnTvCertain)
     }
 
     @Test

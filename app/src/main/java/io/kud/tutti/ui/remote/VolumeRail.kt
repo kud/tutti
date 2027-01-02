@@ -119,6 +119,8 @@ fun VolumeRail(
     max: Int = TuttiController.MAX_VOLUME,
     /** The rail drives the TV's own speakers, not the bar ([TuttiUiState.soundOnTv]). */
     onTv: Boolean = false,
+    /** Names what plays under the number, [onTv]'s device; false adds a question mark: it is only the last choice. Null names nothing. */
+    outputSure: Boolean? = null,
 ) {
     val haptics = rememberHaptics()
     val currentGuard by rememberUpdatedState(guardLine)
@@ -152,6 +154,11 @@ fun VolumeRail(
     val onFill = if (muted) scheme.surface else scheme.onSecondary
     val capColor = scheme.tertiary
     val hatch = onFill.copy(alpha = HATCH_ALPHA)
+    val outputName = outputSure?.let {
+        val name = stringResource(if (onTv) R.string.sound_output_tv else R.string.volume_rail_bar)
+        if (it) name else stringResource(R.string.volume_rail_unsure, name)
+    }
+    val outputWords = if (outputSure == false) stringResource(if (onTv) R.string.volume_unsure_tv else R.string.volume_unsure_bar) else null
     val label = stringResource(if (onTv) R.string.volume_label_tv else R.string.volume_label)
     val openLabel = stringResource(R.string.volume_open_sheet)
     val openLevel by rememberUpdatedState(onOpenLevel)
@@ -161,7 +168,7 @@ fun VolumeRail(
         shown == null -> stringResource(R.string.volume_state_unknown)
         muted -> stringResource(R.string.volume_state_muted, shown)
         else -> shown.toString()
-    }
+    }.let { said -> outputWords?.let { "$said. $it" } ?: said }
     val density = LocalDensity.current
 
     // A step key: the controller steps (and bumps at a wall); here, the tick inside the range or the
@@ -332,12 +339,12 @@ fun VolumeRail(
             // and never a dash that would read as the − key under it. Drawn twice and cut at the
             // fill's edge, onSurface above and the fill's ink below, so a number the edge crosses
             // stays whole and legible.
-            if (connected) {
+            if (connected || outputName != null) {
                 // The number is a door (the gesture audit): a tap opens the volume sheet. A 48 dp
                 // target round it, its own button to TalkBack, and under it the card's quiet chevron
                 // pointing up, where the sheet rises from, says it opens (Erwann, 2026-10-25: the
                 // underline read as a web link, « pas sûr du souligné »). A shape, never colour alone.
-                if (onOpenLevel != null) {
+                if (connected && onOpenLevel != null) {
                     Box(
                         Modifier
                             .align(Alignment.TopCenter)
@@ -353,7 +360,7 @@ fun VolumeRail(
                 }
                 val text = shown?.toString() ?: NO_LEVEL
                 val topPx = with(density) { READOUT_TOP.toPx() }
-                val opens = onOpenLevel != null && shown != null
+                val opens = connected && onOpenLevel != null && shown != null
                 for (onFillPart in listOf(false, true)) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -375,7 +382,7 @@ fun VolumeRail(
                                 }
                             },
                     ) {
-                        Text(
+                        if (connected) Text(
                             text = text,
                             // Tabular figures: the number keeps its width while a drag runs through it.
                             style = MaterialTheme.typography.titleLarge.tabular(),
@@ -392,6 +399,15 @@ fun VolumeRail(
                                 contentDescription = null,
                                 tint = if (onFillPart) onFill else scheme.onSurfaceVariant,
                                 modifier = Modifier.size(OPENS_CHEVRON).rotate(-90f),
+                            )
+                        }
+                        // What the volume is on, always in view (Erwann, 2027-01-01: « voir quel est le vrai output »).
+                        if (outputName != null) {
+                            Text(
+                                outputName,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                color = if (onFillPart) onFill else scheme.onSurfaceVariant,
                             )
                         }
                     }

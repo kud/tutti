@@ -74,6 +74,8 @@ import io.kud.tutti.protocol.resume.ResumeTracker
 import io.kud.tutti.protocol.resume.ResumeWatch
 import io.kud.tutti.protocol.sound.SoundOutput
 import io.kud.tutti.protocol.sound.SoundRoute
+import io.kud.tutti.protocol.sound.SoundSigns
+import io.kud.tutti.protocol.sound.SoundTruth
 import java.io.File
 import io.kud.tutti.protocol.atv.AtvPairing
 import io.kud.tutti.protocol.atv.AtvRemote
@@ -898,6 +900,24 @@ class TuttiController @Inject constructor(
             for (level in volumeTarget) {
                 theatre.setLevel(TheatreFeature.VOLUME, level)
                 delay(VOLUME_SEND_INTERVAL_MS)
+            }
+        }
+        scope.launch {
+            // The sound can move without tutti: from the TV's menu, its own remote, or a bar that
+            // drops off. The remote link's volume and the bar say something happened at once, so the
+            // TV is asked again then rather than at the next poll; twice, since it may still be moving.
+            state.map { s -> listOf(s.remote.volume?.let { it.max > 0 }, s.bar.connected, s.bar.liveOn(TheatreFeature.POWER), s.bar.value(TheatreFeature.INPUT)) }
+                .distinctUntilChanged().drop(1).collectLatest {
+                    restPollNudge.tryEmit(Unit)
+                    delay(SOUND_MOVED_MS)
+                    restPollNudge.tryEmit(Unit)
+                }
+        }
+        scope.launch {
+            state.filter { it.loaded && it.devices.tv != null && it.devices.bar != null }.map(::soundLine).distinctUntilChanged().collectLatest { line ->
+                // A connect brings the sources in one by one: only where they settle is worth a line.
+                delay(SOUND_LOG_MS)
+                AppLog.events.record(EventLog.Kind.CONNECTION, line)
             }
         }
         scope.launch {
@@ -1819,6 +1839,8 @@ class TuttiController @Inject constructor(
         // Where the sound comes out decides what the volume drives, and his own remote can move it.
         val outputTurn = soundOutputTurn.get()
         val soundOutput = if (active) readSoundOutput(client) else null
+        // A TV that doesn't name its output may still give it away: it refuses its speakers' level while the bar plays.
+        val speakerAnswers = if (active && soundOutput == null) readSpeakerAnswers(client) else null
         val pictureModes = pictureSetting?.candidates?.filter { it.isAvailable }?.map { it.value }?.takeIf { it.isNotEmpty() }
         val current = tv.value
         val now = SystemClock.elapsedRealtime()
@@ -1840,7 +1862,13 @@ class TuttiController @Inject constructor(
         // A failed or empty answer keeps the list we had.
         val apps = fetched?.takeIf { it.isNotEmpty() } ?: current.apps
         tv.update { it.copy(power = power, input = input ?: it.input, playing = playing, pictureMode = pictureMode ?: it.pictureMode, pictureModes = pictureModes ?: it.pictureModes, inputs = inputs, apps = apps) }
-        if (soundOutput != null && outputTurn == soundOutputTurn.get()) learnSoundOutput(soundOutput)
+        if (active && outputTurn == soundOutputTurn.get()) {
+            tv.update { it.copy(speakerAnswers = speakerAnswers) }
+            if (soundOutput != null) {
+                learnRange(soundOutput)
+                learnSoundOutput(soundOutput)
+            }
+        }
         if (apps != current.apps) {
             // New or changed apps go into the library, whose icon pass then fetches what is missing.
             scope.launch { rememberApps(apps) }
@@ -1884,7 +1912,8 @@ class TuttiController @Inject constructor(
             else -> null
         }
         val barPlaysItself = barPowered == true && l.bar.connected && l.bar.value(TheatreFeature.INPUT) in SoundRoute.BAR_OWN_SOURCES
-        val soundOnTv = SoundRoute.volumeOnTv(l.tv.soundOutput ?: s.prefs.tvSoundOutput, s.devices.bar != null, s.devices.tv != null, tvPowered, barPlaysItself)
+        val sound = SoundTruth.decide(soundSigns(l.tv, l.remote, l.links, s.prefs, tvPowered))
+        val soundOnTv = SoundRoute.volumeOnTv(sound.output, s.devices.bar != null, s.devices.tv != null, tvPowered, barPlaysItself)
         val tvLevel = l.remote.volume?.takeIf { it.max > 0 }?.let { TvLevel((e.overrides.tvVolume ?: it.level).coerceIn(0, it.max), it.max, it.muted) }
         val volume = volumeShown(e.overrides.volume, l.bar.liveLevel(TheatreFeature.VOLUME), s.prefs.lastBarVolume, l.bar.connected)
         val guardState = VolumeGuardState(s.prefs.volumeGuard, guardLevel(s.prefs), v.guard.unlocked)
@@ -1900,6 +1929,9 @@ class TuttiController @Inject constructor(
             voiceZoomAvailable = l.voiceZoom,
             scenes = scenes,
             profiles = s.profiles,
+            sound = sound,
+            // With the TV off, only the bar can be playing.
+            soundSure = tvPowered == false || (sound.sure && sound.other == null),
             soundOnTv = soundOnTv,
             tvLevel = tvLevel,
             volume = volume,
@@ -1918,6 +1950,35 @@ class TuttiController @Inject constructor(
             launches = e.launches,
             lanPermissionMissing = e.lanMissing,
         )
+    }
+
+    private fun soundSigns(
+        tv: TvState,
+        remote: io.kud.tutti.protocol.atv.RemoteState,
+        links: Links,
+        prefs: io.kud.tutti.platform.data.AppPrefs,
+        tvPowered: Boolean?,
+    ) = SoundSigns(
+        read = tv.soundOutput,
+        readLive = links.rest == Link.ONLINE && tvPowered == true,
+        hasRange = remote.volume?.let { it.max > 0 },
+        speakerAnswers = tv.speakerAnswers.takeIf { links.rest == Link.ONLINE && tvPowered == true },
+        chosen = prefs.tvSoundOutput,
+        ranges = tv.soundRanges,
+    )
+
+    /** Where the sound comes out, every source beside the verdict, for the event log and the diagnostic. */
+    fun soundLine(): String = soundLine(state.value)
+
+    private fun soundLine(s: TuttiUiState): String {
+        val signs = soundSigns(s.tv, s.remote, s.links, s.prefs, tvPoweredFrom(s.remote.powered, s.links.rest == Link.ONLINE, s.tv.power))
+        val bar = when {
+            s.devices.bar == null -> "no bar"
+            !s.bar.connected -> "bar not connected"
+            else -> "bar ${if (s.bar.liveOn(TheatreFeature.POWER) == false) "off" else "on"}, input ${s.bar.value(TheatreFeature.INPUT) ?: "unknown"}, " +
+                "return channel ${s.bar.value(TheatreFeature.HDMI_ARC) ?: "unknown"}"
+        }
+        return SoundTruth.line(signs, s.sound, s.soundOnTv, bar)
     }
 
     private fun snapshotOf(
@@ -4059,6 +4120,14 @@ class TuttiController @Inject constructor(
         }
     }
 
+    /**
+     * Where he says the sound comes out, on a TV tutti can't ask or command: nothing is sent, the
+     * volume alone follows it, until the TV itself says otherwise ([SoundTruth]).
+     */
+    fun tellSoundOutput(output: SoundOutput) {
+        scope.launch { store.updatePrefs { it.copy(tvSoundOutput = output.terminal) } }
+    }
+
     fun setOutputTerminal(value: String) {
         scope.launch { chooseSoundOutput(value) }
     }
@@ -4081,6 +4150,25 @@ class TuttiController @Inject constructor(
         if (!client.capabilities.supports(BraviaService.AUDIO, "getSoundSettings")) return null
         val target = io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL
         return client.soundSettings(target).getOrNull()?.firstOrNull { it.target == target }?.currentValue
+    }
+
+    /** True when the TV gives its speakers' level, false when it refuses to; null when it can't be asked. */
+    private suspend fun readSpeakerAnswers(client: BraviaClient): Boolean? {
+        if (!client.capabilities.supports(BraviaService.AUDIO, "getVolumeInformation")) return null
+        return when (val result = client.volumeInformation()) {
+            is BraviaResult.Ok -> result.value.any { it.target == "speaker" }.takeIf { it }
+            is BraviaResult.Failure -> false.takeIf { (result.error as? BraviaError.Rpc)?.code == 500 }
+        }
+    }
+
+    /** The output and the remote link's range at the last poll: what holds over two polls is no longer moving. */
+    private var rangeSeen: Pair<String, Boolean>? = null
+
+    private fun learnRange(terminal: String) {
+        val seen = atv.state.value.volume?.let { terminal to (it.max > 0) }
+        val output = SoundOutput.of(terminal)
+        if (seen != null && seen == rangeSeen && output != null) tv.update { it.copy(soundRanges = it.soundRanges.learn(output, seen.second)) }
+        rangeSeen = seen
     }
 
     /** The TV said, or took, [terminal]; [read] is false for a TV that only took it. */
@@ -4543,6 +4631,10 @@ class TuttiController @Inject constructor(
 
         /** The furthest one change walks the TV's volume by keys, when IP control can't set it outright. */
         private const val MAX_TV_WALK = 25
+
+        /** After a sign that the sound moved, the TV is asked at once and again this much later. */
+        private const val SOUND_MOVED_MS = 2_500L
+        private const val SOUND_LOG_MS = 1_500L
 
         /** After a change of output: how soon, and how often, it is read back before being called refused. */
         private const val OUTPUT_SETTLE_MS = 600L

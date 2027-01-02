@@ -179,6 +179,8 @@ class Diagnostics @Inject constructor(
             "last app launch" to (controller.lastLaunchTrace ?: "none this session"),
             // AirPlay check: the TV's recent foreground packages, oldest first; packages only, no times.
             "tv foreground" to target.get().foregroundLog.value.entries.joinToString { it.first }.ifEmpty { "none this session" },
+            // Every source that says where the sound comes out, and which one the volume followed.
+            "sound output" to controller.soundLine(),
             "bar settings" to "answered ${ui.bar.confirmed.size}, refused ${ui.bar.refused.sorted().joinToString().ifEmpty { "none" }}, " +
                 "silent ${ui.bar.silent.sorted().joinToString().ifEmpty { "none" }}",
         ) + controller.linkTimings.report() +

@@ -92,6 +92,10 @@ class DownDressRenders {
 
     @Test fun railOnTheTv() = shoot("remote-sound-tv", Fixture.sound("speaker"))
 
+    @Test fun railUnsure() = shoot("remote-sound-unsure", Fixture.sound(null))
+
+    @Test fun railOnTheBar() = shoot("remote-sound-bar", Fixture.sound("audioSystem"))
+
     private fun sheet(name: String, state: TuttiUiState) = shoot(name, state) { controller, _ ->
         androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow) { SoundSheet(state, controller) }
     }
@@ -191,6 +195,8 @@ class DownDressRenders {
                 tv = online.tv.copy(soundOutput = output, capabilities = Capabilities(mapOf(BraviaService.AUDIO to audio))),
                 prefs = online.prefs.copy(tvSoundOutput = output ?: "speaker"),
                 soundOnTv = onTv,
+                sound = io.kud.tutti.protocol.sound.SoundVerdict(io.kud.tutti.protocol.sound.SoundOutput.of(output ?: "speaker"), sure = output != null),
+                soundSure = output != null,
                 tvLevel = TvLevel(24, 100, muted = false).takeIf { onTv },
             )
         }

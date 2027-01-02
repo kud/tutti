@@ -78,8 +78,13 @@ fun barReason(state: TuttiUiState, feature: TheatreFeature): String? = when {
 /** One line for the peek: what is on right now. */
 @Composable
 fun soundSummary(state: TuttiUiState): String {
-    // The bar's settings change nothing he hears while the TV's own speakers play.
-    if (state.soundOnTv) return stringResource(if (state.soundOnTvCertain) R.string.tv_output_speaker else R.string.volume_state_tv_fallback)
+    // Where the sound comes out leads the line, by the device's name, only when it is known. On the
+    // TV's speakers the bar's settings change nothing he hears, so they are left out.
+    val tvName = state.devices.tv?.name
+    if (state.soundOnTv) {
+        return if (state.soundSure && tvName != null) stringResource(R.string.sound_summary_on, tvName) else stringResource(R.string.sound_summary_unknown)
+    }
+    if (state.devices.tv != null && !state.soundSure && state.bar.connected && barAlone(state) == null) return stringResource(R.string.sound_summary_unknown)
     if (!state.bar.connected) return barReason(state, TheatreFeature.SOUND_FIELD).orEmpty()
     val on = listOf(TheatreFeature.SOUND_FIELD, TheatreFeature.VOICE, TheatreFeature.NIGHT, TheatreFeature.SPATIAL_360, TheatreFeature.AUTO_VOLUME)
         .filter { state.bar.isOn(it) == true }
@@ -87,6 +92,7 @@ fun soundSummary(state: TuttiUiState): String {
     // The bar on its own names its source first ("Bluetooth · Night"): it is what's playing.
     val source = barAlone(state)?.let { barValueLabel(TheatreFeature.INPUT, it.input) }
     if (source != null) return (listOf(source) + on).joinToString(" · ")
+    if (state.soundSure && tvPowered(state) == true) return (listOfNotNull(state.devices.bar?.name?.let { stringResource(R.string.sound_summary_on, it) }) + on).joinToString(" · ")
     return if (on.isEmpty()) stringResource(R.string.sound_summary_plain) else on.joinToString(" · ")
 }
 
