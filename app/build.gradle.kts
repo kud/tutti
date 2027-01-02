@@ -18,7 +18,7 @@ val appId: String = providers.gradleProperty("app.applicationId").get()
 val releaseKeystore: String? = providers.environmentVariable("TUTTI_KEYSTORE_PATH").orNull
 
 android {
-    namespace = "io.kud.tutti"
+    namespace = "app.beansontoast.tutti"
     // 37.1: Compose 1.13's AARs refuse to build against 37.0 (minCompileMinorSdk=1).
     compileSdk { version = release(37) { minorApiLevel = 1 } }
 

@@ -25,7 +25,7 @@
 
 # Wire: the Kotlin generator wires ADAPTERs statically, but ProtoAdapter.get(Class) and the
 # runtime's enum lookups reflect on the generated classes. They are few and small: keep them whole.
--keep class io.kud.tutti.protocol.atv.proto.** { *; }
+-keep class app.beansontoast.tutti.protocol.atv.proto.** { *; }
 
 # BouncyCastle (certificate generation for Android TV pairing) references JNDI and
 # optional JCA classes that Android does not have; nothing here reaches them.

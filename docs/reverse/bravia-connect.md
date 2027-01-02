@@ -311,7 +311,7 @@ Erwann's idea (2026-10-24): for a setting tutti can't do yet, a button "Ouvrir d
 
 So **no deep link to a settings screen is known**, and none is likely: Connect is a Flutter app, which usually exposes one Android activity and routes screens inside Dart; a path-level route (say `ssh-app://settings/sound`) would have to exist in `libapp.so`'s router, which a manifest would not show anyway. Firing `ssh-app://signin` without a pending sign-in is not a shortcut either: at best Connect ignores it, at worst it shows a sign-in error or disturbs its own session. tutti never sends it.
 
-**The fallback is already shipped.** `openBraviaConnect()` (`app/src/main/java/io/kud/tutti/ui/common/External.kt`, from `bfcbfd8`) launches the launcher intent, falls back to `market://details?id=jp.co.sony.hes.home`, then to the Play web page. The manifest already declares the Android 11+ package visibility it needs:
+**The fallback is already shipped.** `openBraviaConnect()` (`app/src/main/java/app/beansontoast/tutti/ui/common/External.kt`, from `bfcbfd8`) launches the launcher intent, falls back to `market://details?id=jp.co.sony.hes.home`, then to the Play web page. The manifest already declares the Android 11+ package visibility it needs:
 
 ```xml
 <queries>
