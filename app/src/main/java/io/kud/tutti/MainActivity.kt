@@ -250,8 +250,9 @@ class MainActivity : ComponentActivity() {
             if (volumeKey && (controller.state.value.devices.bar != null || controller.state.value.links.tv == io.kud.tutti.controller.Link.ONLINE)) {
                 if (event.action == KeyEvent.ACTION_DOWN) {
                     val up = code == KeyEvent.KEYCODE_VOLUME_UP
-                    val barLive = controller.state.value.bar.connected
-                    if (!up || barLive || event.repeatCount == 0) {
+                    // A level tutti can see, the bar's or the TV's own: a held key may repeat.
+                    val live = controller.state.value.rail.live
+                    if (!up || live || event.repeatCount == 0) {
                         controller.volumeStep(if (up) 1 else -1)
                     }
                 }

@@ -34,6 +34,7 @@ import io.kud.tutti.ui.common.featureLabel
  * per tile: the sheet stays calm, and the answer is one tap away.
  */
 sealed interface SoundSection {
+    data object Output : SoundSection
     data object Input : SoundSection
     data object Effects : SoundSection
     data class Choice(val feature: TheatreFeature) : SoundSection
@@ -42,6 +43,8 @@ sealed interface SoundSection {
 
 /** The settings a section explains, in the sheet's order; Voice Zoom 3 only when the layout shows it. */
 fun sectionFeatures(section: SoundSection, layout: SoundSheetLayout): List<TheatreFeature> = when (section) {
+    // The TV's choice, not a setting of the bar.
+    SoundSection.Output -> emptyList()
     SoundSection.Input -> listOf(TheatreFeature.INPUT)
     SoundSection.Effects -> layout.tiles
     is SoundSection.Choice -> listOf(section.feature)
@@ -50,7 +53,7 @@ fun sectionFeatures(section: SoundSection, layout: SoundSheetLayout): List<Theat
 
 /** Every section the sheet shows, top to bottom. */
 fun soundSections(layout: SoundSheetLayout): List<SoundSection> =
-    listOf(SoundSection.Input, SoundSection.Effects) + layout.choices.map { SoundSection.Choice(it) } + SoundSection.Levels
+    listOf(SoundSection.Output, SoundSection.Input, SoundSection.Effects) + layout.choices.map { SoundSection.Choice(it) } + SoundSection.Levels
 
 /**
  * What a setting does, in one or two plain sentences: the section sheet's text and the control's
@@ -79,6 +82,7 @@ fun withHint(name: String, hint: String?): String = if (hint.isNullOrBlank()) na
 
 @StringRes
 fun sectionTitle(section: SoundSection): Int = when (section) {
+    SoundSection.Output -> R.string.sound_output_title
     SoundSection.Input -> R.string.bar_input
     SoundSection.Effects -> R.string.sound_section_effects
     is SoundSection.Choice -> featureLabel(section.feature)
@@ -129,6 +133,13 @@ fun ExplainSheet(section: SoundSection, layout: SoundSheetLayout, onDismiss: () 
             },
         ) {
             Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 24.dp)) {
+                if (section == SoundSection.Output) {
+                    Text(
+                        stringResource(R.string.explain_sound_output),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 features.forEachIndexed { index, feature ->
                     val text = explanation(feature) ?: return@forEachIndexed
                     if (index > 0) Spacer(Modifier.height(16.dp))

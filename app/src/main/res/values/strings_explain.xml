@@ -17,5 +17,6 @@
     <string name="explain_bass">Raises or lowers the low end.</string>
     <string name="explain_rear">The volume of the rear speakers, if there are any.</string>
     <string name="explain_voice_zoom_level">How much Voice Zoom 3 raises or lowers voices.</string>
+    <string name="explain_sound_output">Where the TV’s sound comes out: the soundbar, or the TV’s own speakers. The volume follows: the rail, mute and the phone’s volume keys drive whichever one plays. The soundbar never comes back louder than it was.</string>
     <string name="explain_input">What the bar plays: the TV, the device on its HDMI input, or a phone over Spotify Connect, Bluetooth or AirPlay.</string>
 </resources>

@@ -166,7 +166,9 @@ fun LiveRowButton(
             pinLabel = pinLabel,
         )
         RowButton.MUTE -> {
-            val bar = state.controlLink(Owner.BAR)
+            // Mute is the device's that plays: the TV while its own speakers do.
+            val owner = if (state.soundOnTv) Owner.TV_EITHER else Owner.BAR
+            val bar = state.controlLink(owner)
             // A remembered mute is not shown once the bar has gone: the reducer keeps the last value.
             val muted = state.muted && !bar.down
             TonalRoundButton(
@@ -179,7 +181,7 @@ fun LiveRowButton(
                 size = size,
                 modifier = modifier,
                 pinLabel = pinLabel,
-                stateDescription = controlLinkReason(bar, Owner.BAR, state) ?: if (muted) stringResource(R.string.volume_muted) else null,
+                stateDescription = controlLinkReason(bar, owner, state) ?: if (muted) stringResource(R.string.volume_muted) else null,
                 iconContent = { tint -> MuteMorphIcon(muted = muted, tint = tint, size = 24.dp) },
             )
         }

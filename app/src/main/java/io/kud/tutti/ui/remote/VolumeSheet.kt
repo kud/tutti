@@ -75,7 +75,7 @@ import java.util.Date
 /**
  * The volume sheet (the gesture audit, 2026-10-25), opened by a tap on the rail's number: the
  * bar's level exactly, three saved levels and a cap for tonight. The rail drives the soundbar, so
- * this sheet does too.
+ * this sheet does too; while the sound comes out of the TV's own speakers, both drive the TV.
  *
  * Nothing here jumps the volume from a stray touch: −, + and the slider move a *new level* drawn
  * large, and only "Set to n" sends it. A saved level is a deliberate tap on a labelled tile. Both
@@ -92,11 +92,13 @@ fun VolumeSheet(
     onDismiss: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    val barName = state.devices.bar?.name
-    val connected = state.bar.connected
-    val volume = state.volume.takeIf { connected }
-    val ceiling = state.volumeCap ?: TuttiController.MAX_VOLUME
-    val downReason = controlLinkReason(state.controlLink(Owner.BAR), Owner.BAR, state)
+    val rail = state.rail
+    val barName = if (rail.onTv) state.devices.tv?.name.orEmpty() else state.devices.bar?.name
+    val connected = rail.live
+    val volume = rail.shown
+    val ceiling = rail.cap ?: rail.max
+    val owner = if (rail.onTv) Owner.TV else Owner.BAR
+    val downReason = controlLinkReason(state.controlLink(owner), owner, state)
 
     TuttiSheet(onDismissRequest = onDismiss) {
         val scroll = rememberScrollState()
@@ -152,7 +154,7 @@ fun VolumeSheet(
                     onChange = {
                         touched = true
                         // A saved level, the guard's line or tonight's cap is a detent, as on the rail.
-                        if (VolumeSteps.crosses(draft, it, state.volumeLandmarks)) haptics.detent() else haptics.tick()
+                        if (VolumeSteps.crosses(draft, it, rail.landmarks)) haptics.detent() else haptics.tick()
                         draft = it
                     },
                 )
@@ -162,7 +164,7 @@ fun VolumeSheet(
                         touched = true
                         val next = it.toInt()
                         if (next != draft) {
-                            if (VolumeSteps.crosses(draft, next, state.volumeLandmarks)) haptics.detent() else haptics.tick()
+                            if (VolumeSteps.crosses(draft, next, rail.landmarks)) haptics.detent() else haptics.tick()
                         }
                         draft = next
                     },
@@ -170,7 +172,7 @@ fun VolumeSheet(
                     enabled = connected,
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = newLabel },
                 )
-                state.volumeGuardLine?.takeIf { target > it }?.let { line ->
+                rail.guardLine?.takeIf { target > it }?.let { line ->
                     Text(stringResource(R.string.volume_sheet_guard_note, line), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Button(
@@ -186,6 +188,12 @@ fun VolumeSheet(
                         if (target == volume) stringResource(R.string.volume_sheet_already, target) else stringResource(R.string.volume_sheet_set, target),
                         style = LocalTextStyle.current.tabular(),
                     )
+                }
+
+                // The saved levels and the cap are on the bar's scale: they mean nothing on the TV's speakers.
+                if (rail.onTv) {
+                    Text(stringResource(R.string.volume_sheet_on_tv), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    return@Column
                 }
 
                 // ── Saved levels ──

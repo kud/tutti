@@ -11,6 +11,7 @@
     <string name="volume_sheet_up">Monter d’un cran</string>
     <string name="volume_sheet_guard_note">Au-delà de %1$d, tutti vous demande d’abord.</string>
     <string name="volume_sheet_unreachable">%1$s injoignable : impossible de régler le niveau pour l’instant.</string>
+    <string name="volume_sheet_on_tv">Le son sort des haut-parleurs de la TV. Les niveaux enregistrés et le plafond de ce soir sont ceux de la barre de son.</string>
     <string name="volume_sheet_no_bar">Aucune barre de son ajoutée : le rail et cette feuille règlent la barre.</string>
     <string name="volume_presets_title">Niveaux enregistrés</string>
     <string name="volume_preset_empty">Enregistrer %1$d ici</string>

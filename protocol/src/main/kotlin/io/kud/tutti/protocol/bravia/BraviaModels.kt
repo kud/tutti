@@ -185,6 +185,9 @@ data class Capabilities(
 
     fun supports(service: BraviaService, method: String): Boolean = methods[service]?.any { it.name == method } == true
 
+    fun offers(service: BraviaService, method: String, version: String): Boolean =
+        methods[service]?.any { it.name == method && it.version == version } == true
+
     /** Highest offered version of [method], or null. */
     fun version(service: BraviaService, method: String): String? =
         methods[service]?.filter { it.name == method }?.map { it.version }?.maxWithOrNull(Comparator { a, b -> compareVersions(a, b) })

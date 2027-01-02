@@ -140,6 +140,10 @@ class BraviaFeaturesSimTest {
         assertEquals("audioSystem", client.soundSettings("outputTerminal").ok().single().currentValue)
         client.setSoundSetting("outputTerminal", "speaker").ok()
         assertEquals("speaker", tv.outputTerminal)
+        client.setSpeakerVolume(9).ok()
+        assertEquals(9, tv.volume)
+        client.setMute(true).ok()
+        assertTrue(tv.muted)
 
         assertEquals("auto", client.sceneSetting().ok()?.currentValue)
         client.setSceneSetting("general").ok()

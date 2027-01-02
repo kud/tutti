@@ -85,6 +85,12 @@ data class AppPrefs(
      * connect, a stale one still lets + and − work (Erwann, 2026-10-24: "même s'il est faux").
      */
     val lastBarVolume: Int? = null,
+    /**
+     * The TV's sound output (`outputTerminal`) as last read, or last accepted by a TV that doesn't
+     * report it: what the volume follows before the TV has said, so the first press after opening
+     * the app never turns up a silent bar.
+     */
+    val tvSoundOutput: String? = null,
     /** The one-time gesture hints already shown, and the day of the last one. */
     val hints: HintMemory = HintMemory(),
     /** His names for the bar's inputs, by `main.input` value; the segment shows them. */

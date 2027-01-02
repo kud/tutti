@@ -306,14 +306,15 @@ class SleepTimerService : Service() {
             val endsAt = timer.endsAt
             val now = System.currentTimeMillis()
             val s = controller.state.value
-            val barOnline = s.links.bar == Link.ONLINE
+            // With the sound on the TV's speakers the bar is silent: nothing to lower there.
+            val barOnline = s.links.bar == Link.ONLINE && !s.soundOnTv
             when (val step = sleepStep(now, endsAt, timer.startVolume, s.volume, barOnline, fade = timer.fade)) {
                 SleepStep.Wait -> if (episode != null) {
                     // An episode end moved out of the fade (a pause, a jump back): the level the fade
                     // took goes back, and the timer waits for its new fade start.
                     val start = timer.startVolume
                     if (timer.fade) {
-                        SleepFade.restoreOnCancel(start, s.volume)?.takeIf { barOnline }?.let { controller.setVolume(it, VolumeSource.QUICK) }
+                        SleepFade.restoreOnCancel(start, s.volume)?.takeIf { barOnline }?.let { controller.setBarVolume(it, VolumeSource.QUICK) }
                     }
                     SleepTimers.update { it?.copy(startVolume = null) }
                     releaseHolds()
@@ -326,7 +327,7 @@ class SleepTimerService : Service() {
                 is SleepStep.Lower -> {
                     remember(step.startVolume)
                     // Lowering never meets the guard; the ceiling clamps as for any change.
-                    controller.setVolume(step.level, VolumeSource.QUICK)
+                    controller.setBarVolume(step.level, VolumeSource.QUICK)
                 }
                 is SleepStep.Hold -> remember(step.startVolume)
                 SleepStep.SwitchOff -> {
@@ -393,7 +394,7 @@ class SleepTimerService : Service() {
         val s = controller.state.value
         val restore = sleepRestore(timer, System.currentTimeMillis(), s.volume, s.links.bar == Link.ONLINE)
         if (restore != null) {
-            controller.setVolume(restore, VolumeSource.QUICK)
+            controller.setBarVolume(restore, VolumeSource.QUICK)
             finishJob?.cancel()
             finishJob = scope.launch {
                 delay(FLUSH_MS)

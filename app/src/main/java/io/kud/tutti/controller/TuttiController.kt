@@ -51,6 +51,7 @@ import io.kud.tutti.protocol.apps.LaunchLink
 import io.kud.tutti.protocol.apps.AppHistory
 import io.kud.tutti.protocol.apps.LaunchQueue
 import io.kud.tutti.protocol.apps.LaunchStep
+import io.kud.tutti.protocol.apps.LaunchVerdict
 import io.kud.tutti.protocol.apps.LaunchResult
 import io.kud.tutti.platform.diagnostic.AppLog
 import io.kud.tutti.protocol.diagnostic.EventLog
@@ -65,7 +66,14 @@ import io.kud.tutti.platform.data.ResumeStore
 import io.kud.tutti.protocol.resume.ResumeChange
 import io.kud.tutti.protocol.resume.ResumeLook
 import io.kud.tutti.protocol.resume.ResumePoint
+import io.kud.tutti.protocol.resume.ResumeArrival
+import io.kud.tutti.protocol.resume.ResumePlan
+import io.kud.tutti.protocol.resume.ResumeRecord
+import io.kud.tutti.protocol.resume.ResumeTrace
 import io.kud.tutti.protocol.resume.ResumeTracker
+import io.kud.tutti.protocol.resume.ResumeWatch
+import io.kud.tutti.protocol.sound.SoundOutput
+import io.kud.tutti.protocol.sound.SoundRoute
 import java.io.File
 import io.kud.tutti.protocol.atv.AtvPairing
 import io.kud.tutti.protocol.atv.AtvRemote
@@ -331,6 +339,17 @@ class TuttiController @Inject constructor(
 
     /** Latest level to send; a Channel, not a StateFlow, so setting the level it already holds still sends it. */
     private val volumeTarget = Channel<Int>(Channel.CONFLATED)
+    /** The same for the TV's own speakers, never mixed with the bar's: a level means nothing on the other device. */
+    private val tvVolumeTarget = Channel<Int>(Channel.CONFLATED)
+
+    /** One change of output at a time ([applySoundOutput]). */
+    private val soundOutputLock = Mutex()
+
+    /** Changes as an output is asked and settled, so a poll that read across one is not believed. */
+    private val soundOutputTurn = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The bar's level when tutti moved the sound to the TV: it never comes back louder. */
+    @Volatile private var barLevelLeft: Int? = null
     private val waking = MutableStateFlow(false)
     private val wakeOnLan = WakeOnLanSender(context, lan::require)
 
@@ -404,7 +423,7 @@ class TuttiController @Inject constructor(
      */
     private val lanMissing = MutableStateFlow(false)
 
-    private data class Overrides(val volume: Int? = null, val powered: Boolean? = null)
+    private data class Overrides(val volume: Int? = null, val powered: Boolean? = null, val tvVolume: Int? = null)
 
     private data class GuardRuntime(val unlocked: Boolean = false, val ask: VolumeAsk? = null, val notice: Boolean = false)
 
@@ -645,24 +664,49 @@ class TuttiController @Inject constructor(
     private val resumeLock = Mutex()
     private var resumeTracker = ResumeTracker()
 
+    /** What the file holds, so it is written only when that changes ([ResumeTracker.worthWriting]). */
+    private var resumeWritten = ResumeRecord()
+
+    /** The last look at the TV, looked at again while it stays on. */
+    @Volatile private var resumeLooked: ResumeLook? = null
+
+    /** Counts what he does to the TV himself: a resume still watching it then stops, and sends nothing. */
+    private val handsOn = MutableStateFlow(0)
+
     private suspend fun resumeLook(look: ResumeLook) = resumeLock.withLock {
+        resumeLooked = look
         val (next, change) = resumeTracker.look(look, System.currentTimeMillis())
         resumeTracker = next
         when (change) {
             ResumeChange.None -> Unit
-            is ResumeChange.Keep -> keepResume(change.point)
-            ResumeChange.Drop -> keepResume(null)
+            is ResumeChange.Keep -> resumeKept.value = change.point
+            ResumeChange.Drop -> resumeKept.value = null
         }
+        writeResume()
     }
 
-    private suspend fun keepResume(point: ResumePoint?) {
+    private suspend fun keepResume(point: ResumePoint?) = resumeLock.withLock {
         resumeKept.value = point
-        withContext(Dispatchers.IO) { resumeStore.write(point) }
+        writeResume()
     }
+
+    /** Under [resumeLock]. Keeps the point on offer and where the TV was last seen on, across a restart. */
+    private suspend fun writeResume() {
+        val record = (resumeTracker.lastSeen(System.currentTimeMillis()) ?: ResumeRecord()).copy(kept = resumeKept.value)
+        if (!ResumeTracker.worthWriting(resumeWritten, record)) return
+        resumeWritten = record
+        withContext(Dispatchers.IO) { resumeStore.write(record) }
+    }
+
+    /** A resume waiting for its launch to go: [link] is YouTube's video and second. */
+    private class PendingResume(val link: String?, val askedAt: Long, val wakes: Boolean)
+
+    private val pendingResumes = java.util.concurrent.ConcurrentHashMap<String, PendingResume>()
 
     /**
      * The card's "Resume" (Erwann, 2026-12-30): turns the TV on and goes back to the kept app, video
-     * or input. An app goes through [launchApp], which wakes, waits and says what failed.
+     * or input. An app goes through [LaunchQueue] like a tap, which wakes, waits and says what
+     * failed; what is sent once the TV is on is [returnTo]'s choice, often nothing at all.
      */
     fun resumeWhereLeft() {
         val point = resumeKept.value ?: return
@@ -672,10 +716,19 @@ class TuttiController @Inject constructor(
         }
         val source = point.source
         if (source == null) {
-            point.packageName?.let { launchApp(it, destination = point.link) }
+            val app = point.packageName ?: return
+            pendingDestinations.remove(app)
+            pendingResumes[app] = PendingResume(
+                link = point.link,
+                askedAt = SystemClock.elapsedRealtime(),
+                wakes = launchReadiness(app, wake = true) == LaunchLink.ASLEEP,
+            )
+            handleLaunch(tapLaunch(app, await = false, wake = true).second)
             return
         }
         scope.launch {
+            val asked = SystemClock.elapsedRealtime()
+            val hands = handsOn.value
             startPower(PowerTarget.TV, on = true)
             val on = withTimeoutOrNull(WAKE_TIMEOUT_MS) {
                 combine(atv.state, tv, links) { remote, rest, link ->
@@ -686,11 +739,83 @@ class TuttiController @Inject constructor(
                 actionFailed("resume: back to the input", "tv on over IP control not seen in time")
                 return@launch
             }
+            var trace = ResumeTrace(wokenMs = SystemClock.elapsedRealtime() - asked)
             delay(WAKE_KEY_SETTLE_MS)
-            // Not [switchInput]: its failure names the uri, and a channel's is viewing data.
-            val result = bravia?.setPlayContent(source)
-            if (result is BraviaResult.Ok) tv.update { it.copy(input = source) } else actionFailed("resume: back to the input", outcomeOf(result))
+            // Sent again once if the TV's home came over it; an input already on screen is left alone.
+            for (round in 1..2) {
+                if (handsOn.value != hands) {
+                    trace = trace.step("he took over")
+                    break
+                }
+                val shown = bravia?.playingContent()
+                if (shown?.getOrNull()?.uri == source) {
+                    trace = trace.step("input already there")
+                    break
+                }
+                // Nothing readable after sending once: no proof it was lost, so it is not sent again.
+                if (round == 2 && shown !is BraviaResult.Ok) break
+                // Not [switchInput]: its failure names the uri, and a channel's is viewing data.
+                val result = bravia?.setPlayContent(source)
+                trace = trace.step(if (result is BraviaResult.Ok) "input sent" else "input refused")
+                if (result !is BraviaResult.Ok) {
+                    actionFailed("resume: back to the input", outcomeOf(result))
+                    break
+                }
+                tv.update { it.copy(input = source) }
+                if (round == 1) delay(ResumeWatch.HOLD_MS)
+            }
+            AppLog.events.record(EventLog.Kind.LAUNCH, trace.line())
         }
+    }
+
+    /** The app in front as the TV says it on this connection; null while it is only remembered. */
+    private fun frontNow(): String? = atv.state.value.let { remote -> remote.currentApp.takeIf { remote.ready && remote.appHeard } }
+
+    /** Watches the TV settle ([ResumeWatch]); null when he took over, or switched it off, meanwhile. */
+    private suspend fun watchReturn(packageName: String, limitMs: Long, hands: Int): Pair<ResumeArrival, ResumeWatch>? {
+        var watch = ResumeWatch(packageName, startedAt = SystemClock.elapsedRealtime(), limitMs = limitMs)
+        while (true) {
+            if (handsOn.value != hands || tvPoweredFrom(atv.state.value.powered, links.value.rest == Link.ONLINE, tv.value.power) == false) return null
+            val now = SystemClock.elapsedRealtime()
+            val front = frontNow()
+            watch = watch.look(front, now)
+            watch.arrival(now)?.let { return it to watch }
+            withTimeoutOrNull((watch.nextAt(now) - now).coerceAtLeast(1)) {
+                combine(atv.state, handsOn) { _, touched -> touched != hands || frontNow() != front }.first { it }
+            }
+        }
+    }
+
+    /**
+     * Back to [packageName] on a TV that is on. First a look: an app the TV brought back by itself
+     * keeps its page only if nothing is sent to it. Else the app comes forward by the route least
+     * likely to reset it ([ResumePlan]), and once more if the TV's home then covers it.
+     */
+    private suspend fun returnTo(packageName: String, resume: PendingResume): LaunchResult {
+        val hands = handsOn.value
+        val started = SystemClock.elapsedRealtime()
+        var trace = ResumeTrace(wokenMs = (started - resume.askedAt).takeIf { resume.wakes })
+        var result = LaunchResult(packageName, LaunchVerdict.CONFIRMED, emptyList())
+        try {
+            for (round in 1..2) {
+                val from = SystemClock.elapsedRealtime()
+                val seen = watchReturn(packageName, if (round == 1) ResumeWatch.LIMIT_MS else ResumeWatch.HOLD_MS, hands)
+                if (seen == null) {
+                    trace = trace.step("he took over")
+                    break
+                }
+                val (arrival, watch) = seen
+                trace = trace.watched(arrival, SystemClock.elapsedRealtime() - from, watch.leftAt?.let { it - from })
+                if (arrival == ResumeArrival.THERE || (round == 2 && arrival == ResumeArrival.UNKNOWN)) break
+                val sentAt = SystemClock.elapsedRealtime()
+                result = launchRoutes(packageName, fresh = true) { online, uri -> ResumePlan.routes(packageName, resume.link, online, uri) }
+                trace = trace.launched(result, SystemClock.elapsedRealtime() - sentAt)
+                if (result.verdict != LaunchVerdict.CONFIRMED) break
+            }
+        } finally {
+            lastLaunchTrace = trace.line()
+        }
+        return result
     }
 
     init {
@@ -698,17 +823,30 @@ class TuttiController @Inject constructor(
         scope.launch {
             val now = System.currentTimeMillis()
             val stored = withContext(Dispatchers.IO) { resumeStore.read() }
-            if (stored != null) {
-                if (stored.validAt(now)) resumeKept.compareAndSet(null, stored) else keepResume(null)
+            resumeLock.withLock {
+                resumeWritten = stored
+                val current = stored.at(now)
+                resumeTracker = ResumeTracker.restored(current)
+                resumeKept.value = current.kept
+                writeResume()
             }
             combine(state, castNowPlaying) { s, cast ->
                 ResumeLook(
                     powered = tvPoweredFrom(s.remote.powered, s.links.rest == Link.ONLINE, s.tv.power),
-                    foreground = s.remote.currentApp,
+                    foreground = s.remote.currentApp.takeIf { s.remote.appHeard },
                     source = s.tv.playing?.takeIf { p -> s.links.rest == Link.ONLINE && (p.isTuner || p.isExternalInput) }?.uri,
                     cast = cast,
                 )
             }.distinctUntilChanged().collect(::resumeLook)
+        }
+        scope.launch {
+            // While the TV stays on with nothing changing, a long stay at home still counts as having left.
+            state.map { tvPoweredFrom(it.remote.powered, it.links.rest == Link.ONLINE, it.tv.power) }.distinctUntilChanged().collectLatest { on ->
+                while (on == true) {
+                    delay(ResumeTracker.LOOK_EVERY_MS)
+                    resumeLooked?.takeIf { it.powered == true }?.let { resumeLook(it) }
+                }
+            }
         }
         scope.launch {
             // Used or not, the point is over once the TV has been on a while; a wake that fails keeps it.
@@ -759,6 +897,27 @@ class TuttiController @Inject constructor(
         scope.launch {
             for (level in volumeTarget) {
                 theatre.setLevel(TheatreFeature.VOLUME, level)
+                delay(VOLUME_SEND_INTERVAL_MS)
+            }
+        }
+        scope.launch {
+            var reached: Int? = null
+            var reachedAt = 0L
+            for (level in tvVolumeTarget) {
+                val client = bravia?.takeIf { links.value.rest == Link.ONLINE && !pskRefused }
+                // IP control sets a level outright; it is trusted only on the scale both planes share.
+                if (client != null && atv.state.value.volume?.max == MAX_VOLUME && client.setSpeakerVolume(level) is BraviaResult.Ok) {
+                    reached = level
+                } else {
+                    // The remote link only steps: walk there from the last level sent, else the last reported.
+                    val fresh = reached.takeIf { SystemClock.elapsedRealtime() - reachedAt < OVERRIDE_MS }
+                    val from = fresh ?: atv.state.value.volume?.level ?: continue
+                    val steps = (level - from).coerceIn(-MAX_TV_WALK, MAX_TV_WALK)
+                    val key = if (steps > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN
+                    repeat(kotlin.math.abs(steps)) { atv.sendKey(key) }
+                    reached = from + steps
+                }
+                reachedAt = SystemClock.elapsedRealtime()
                 delay(VOLUME_SEND_INTERVAL_MS)
             }
         }
@@ -1657,6 +1816,9 @@ class TuttiController @Inject constructor(
             null
         }
         val pictureMode = pictureSetting?.currentValue
+        // Where the sound comes out decides what the volume drives, and his own remote can move it.
+        val outputTurn = soundOutputTurn.get()
+        val soundOutput = if (active) readSoundOutput(client) else null
         val pictureModes = pictureSetting?.candidates?.filter { it.isAvailable }?.map { it.value }?.takeIf { it.isNotEmpty() }
         val current = tv.value
         val now = SystemClock.elapsedRealtime()
@@ -1678,6 +1840,7 @@ class TuttiController @Inject constructor(
         // A failed or empty answer keeps the list we had.
         val apps = fetched?.takeIf { it.isNotEmpty() } ?: current.apps
         tv.update { it.copy(power = power, input = input ?: it.input, playing = playing, pictureMode = pictureMode ?: it.pictureMode, pictureModes = pictureModes ?: it.pictureModes, inputs = inputs, apps = apps) }
+        if (soundOutput != null && outputTurn == soundOutputTurn.get()) learnSoundOutput(soundOutput)
         if (apps != current.apps) {
             // New or changed apps go into the library, whose icon pass then fetches what is missing.
             scope.launch { rememberApps(apps) }
@@ -1720,6 +1883,9 @@ class TuttiController @Inject constructor(
             tvPowered == false || barPowered == false -> false
             else -> null
         }
+        val barPlaysItself = barPowered == true && l.bar.connected && l.bar.value(TheatreFeature.INPUT) in SoundRoute.BAR_OWN_SOURCES
+        val soundOnTv = SoundRoute.volumeOnTv(l.tv.soundOutput ?: s.prefs.tvSoundOutput, s.devices.bar != null, s.devices.tv != null, tvPowered, barPlaysItself)
+        val tvLevel = l.remote.volume?.takeIf { it.max > 0 }?.let { TvLevel((e.overrides.tvVolume ?: it.level).coerceIn(0, it.max), it.max, it.muted) }
         val volume = volumeShown(e.overrides.volume, l.bar.liveLevel(TheatreFeature.VOLUME), s.prefs.lastBarVolume, l.bar.connected)
         val guardState = VolumeGuardState(s.prefs.volumeGuard, guardLevel(s.prefs), v.guard.unlocked)
         return TuttiUiState(
@@ -1734,6 +1900,8 @@ class TuttiController @Inject constructor(
             voiceZoomAvailable = l.voiceZoom,
             scenes = scenes,
             profiles = s.profiles,
+            soundOnTv = soundOnTv,
+            tvLevel = tvLevel,
             volume = volume,
             volumeCap = cap,
             sceneVolumeCap = sceneCap,
@@ -1888,6 +2056,7 @@ class TuttiController @Inject constructor(
     private class HeldTvKey(val keyCode: Int, val since: Long, val minHoldMs: Long, val lease: HoldLease)
 
     private suspend fun holdNow(keyCode: Int, minHoldMs: Long, leaseMs: Long) {
+        handOn(keyCode)
         releaseNow()
         if (atv.state.value.ready && atv.holdKey(keyCode)) {
             val now = SystemClock.uptimeMillis()
@@ -1935,7 +2104,13 @@ class TuttiController @Inject constructor(
      * never held for the link to come back, and [TvLinkRule.whileDown] says why
      * ([TuttiEvent.KeyNotSent]).
      */
+    /** A key that moves what the TV shows: a resume in progress leaves the TV to him. Volume moves nothing. */
+    private fun handOn(keyCode: Int) {
+        if (keyCode != V2Key.VOLUME_UP && keyCode != V2Key.VOLUME_DOWN && keyCode != V2Key.VOLUME_MUTE) handsOn.update { it + 1 }
+    }
+
     private suspend fun sendTvKey(keyCode: Int, long: Boolean): Boolean {
+        handOn(keyCode)
         if (atv.state.value.ready && (if (long) atv.longPress(keyCode) else atv.sendKey(keyCode))) return true
         val current = links.value
         mutableEvents.tryEmit(TuttiEvent.KeyNotSent(TvLinkRule.whileDown(current.tv, current.tvShown)))
@@ -2022,6 +2197,7 @@ class TuttiController @Inject constructor(
      * the app is up if it took a fallback to open it. A null [destination] is the app's home.
      */
     fun launchApp(packageName: String, destination: String?, wake: Boolean = true): Long? {
+        pendingResumes.remove(packageName)
         if (destination == null) pendingDestinations.remove(packageName) else pendingDestinations[packageName] = destination
         val (id, effects) = tapLaunch(packageName, await = false, wake = wake)
         handleLaunch(effects)
@@ -2030,6 +2206,7 @@ class TuttiController @Inject constructor(
 
     /** [launchApp], awaiting the outcome: true once the launch went out (confirmed, or sent unobserved). */
     private suspend fun requestLaunch(packageName: String, destination: String? = null): Boolean {
+        pendingResumes.remove(packageName)
         if (destination == null) pendingDestinations.remove(packageName) else pendingDestinations[packageName] = destination
         val (id, effects) = tapLaunch(packageName, await = true, wake = true)
         handleLaunch(effects)
@@ -2084,9 +2261,12 @@ class TuttiController @Inject constructor(
         for (effect in effects) {
             when (effect) {
                 is LaunchEffect.Send -> launchJobs[effect.id] = scope.launch {
-                    val result = launchWithResult(effect.packageName)
+                    val resume = pendingResumes.remove(effect.packageName)
+                    val result = if (resume != null) returnTo(effect.packageName, resume) else launchWithResult(effect.packageName)
+                    // A resume's failure carries its own trace, which names nothing that was on.
+                    val detail = if (resume != null) lastLaunchTrace.orEmpty() else Redact.text(result.trace())
                     launchJobs.remove(effect.id)
-                    handleLaunch(launchStep { LaunchQueue.settled(it, effect.id, result.verdict, SystemClock.elapsedRealtime(), Redact.text(result.trace())) })
+                    handleLaunch(launchStep { LaunchQueue.settled(it, effect.id, result.verdict, SystemClock.elapsedRealtime(), detail) })
                 }
                 is LaunchEffect.Wake -> {
                     mutableEvents.tryEmit(TuttiEvent.AppLaunchWaking(appLabel(effect.packageName)))
@@ -2201,6 +2381,22 @@ class TuttiController @Inject constructor(
      * catalogue knows, watching the remote link's foreground app between them ([AppLauncher]).
      */
     private suspend fun launchWithResult(packageName: String): LaunchResult {
+        val destination = pendingDestinations.remove(packageName)
+        val result = launchRoutes(packageName) { online, uri -> LaunchPlan.toDestination(packageName, destination, online, uri) }
+        lastLaunchTrace = Redact.text(result.trace())
+        return result
+    }
+
+    /**
+     * [plan]'s routes, given whether IP control is up and the uri the TV listed. [fresh] believes
+     * only what the TV said on this connection: right after a wake, the app in front before the
+     * switch-off is still remembered, and would confirm a launch that never landed.
+     */
+    private suspend fun launchRoutes(
+        packageName: String,
+        fresh: Boolean = false,
+        plan: (restOnline: Boolean, restUri: String?) -> io.kud.tutti.protocol.apps.DestinationPlan,
+    ): LaunchResult {
         // IP control set up but not up this instant (a session just started or resumed, a poll
         // missed, the loop in backoff) used to read "offline" and lose the one route that opens any
         // installed app (Erwann's Nuvio trace, 2026-11-09). Hold briefly for it, kicking the loop
@@ -2218,15 +2414,11 @@ class TuttiController @Inject constructor(
                     is LaunchRoute.AppLink -> atv.launch(route.link)
                 }
             },
-            foreground = atv.state.map { it.currentApp },
+            foreground = atv.state.map { if (fresh) frontNow() else it.currentApp },
             // app_info arrives over the remote link only; without it nothing can be confirmed.
-            canObserve = { atv.state.value.ready },
+            canObserve = { atv.state.value.ready && (!fresh || atv.state.value.appHeard) },
         )
-        val destination = pendingDestinations.remove(packageName)
-        val plan = LaunchPlan.toDestination(packageName, destination, restOnline, restUri)
-        val result = launcher.launch(packageName, plan, restSkipped).copy(restWait = restWait)
-        lastLaunchTrace = Redact.text(result.trace())
-        return result
+        return launcher.launch(packageName, plan(restOnline, restUri), restSkipped).copy(restWait = restWait)
     }
 
     /** Where IP control stands for a launch ([LaunchPlan.restSkip]); a verdict outranks the raw link. */
@@ -2440,6 +2632,7 @@ class TuttiController @Inject constructor(
     }
 
     fun switchInput(uri: String) {
+        handsOn.update { it + 1 }
         scope.launch {
             tv.update { it.copy(input = uri) }
             bravia?.setPlayContent(uri).let { if (it !is BraviaResult.Ok) actionFailed("switch input to $uri", outcomeOf(it)) }
@@ -2586,10 +2779,12 @@ class TuttiController @Inject constructor(
             }
             val tvJob = async {
                 if (tvDevice == null) return@async WakeAttempt.Reach.NOT_CONFIGURED
+                val asked = SystemClock.elapsedRealtime()
                 val reached = withTimeoutOrNull(WAKE_TIMEOUT_MS) {
                     combine(atv.state, links) { _, _ -> tvReachable() }.first { it }
                 } != null
                 if (reached) {
+                    logConnection("wake: tv answered after ${SystemClock.elapsedRealtime() - asked} ms, says ${atv.state.value.powered?.let { if (it) "on" else "off" } ?: "nothing yet"}")
                     setOverride { it.copy(powered = true) }
                     if (!tvPowerAfterWake(packetsSent = packets != null)) actionFailed("power: switch the tv on after waking it", "tv answered, power-on not confirmed")
                 }
@@ -2636,6 +2831,14 @@ class TuttiController @Inject constructor(
         if (!known && packetsSent) {
             tvPowerGuard.update { TvPowerGuard.arm(it, wantOn = true, nowMs = SystemClock.elapsedRealtime()) }
             return true
+        }
+        // The remote link can answer "off" while the packet is already lighting the screen, and its
+        // Power key is a toggle that would put the TV back to sleep: give the TV a moment to say it
+        // is on, or IP control a moment to come up, whose command only ever switches on.
+        if (packetsSent && tvPoweredNow() != true) {
+            withTimeoutOrNull(WAKE_LIT_MS) {
+                combine(atv.state, links) { remote, link -> remote.powered == true || (link.rest == Link.ONLINE && !pskRefused) }.first { it }
+            }
         }
         return sendTvPower(true)
     }
@@ -2732,8 +2935,23 @@ class TuttiController @Inject constructor(
 
     // region bar
 
-    /** Absolute soundbar volume from the app: see [setVolume] with a source. */
+    /** Absolute volume from the app: see [setVolume] with a source. */
     fun setVolume(level: Int) = setVolume(level, VolumeSource.APP)
+
+    /** Absolute volume of whatever plays: the TV while the sound comes out of its speakers, else the bar ([setBarVolume]). */
+    fun setVolume(level: Int, source: VolumeSource) {
+        val s = state.value
+        if (!s.soundOnTv) return setBarVolume(level, source)
+        // No level reported, no scale to place this one on.
+        val max = s.tvLevel?.max ?: return
+        sendTvVolume(level.coerceIn(0, max), max)
+    }
+
+    private fun sendTvVolume(level: Int, max: Int) {
+        if (level == 0 || level == max) mutableEvents.tryEmit(TuttiEvent.VolumeLimit())
+        setOverride { it.copy(tvVolume = level) }
+        tvVolumeTarget.trySend(level)
+    }
 
     /**
      * Absolute soundbar volume, clamped to the ceiling (the active scene's cap and the cap for
@@ -2741,7 +2959,7 @@ class TuttiController @Inject constructor(
      * app it asks ([TuttiUiState.volumeAsk]), elsewhere it says going above needs the app. Sent at
      * most every 60 ms, latest wins.
      */
-    fun setVolume(level: Int, source: VolumeSource) {
+    fun setBarVolume(level: Int, source: VolumeSource) {
         val s = state.value
         val ceiling = s.volumeCap ?: MAX_VOLUME
         // The newest level asked for, not the state's, which may lag a burst of presses by a frame.
@@ -2776,7 +2994,7 @@ class TuttiController @Inject constructor(
     fun confirmLoud() {
         val ask = guard.value.ask ?: return
         guard.update { it.copy(unlocked = true, ask = null, notice = false) }
-        setVolume(ask.wanted, VolumeSource.APP)
+        setBarVolume(ask.wanted, VolumeSource.APP)
     }
 
     /** "Stay": the level stays on the line. */
@@ -2787,6 +3005,10 @@ class TuttiController @Inject constructor(
     fun volumeStep(delta: Int) = volumeStep(delta, VolumeSource.APP)
 
     fun volumeStep(delta: Int, source: VolumeSource) {
+        if (state.value.soundOnTv) {
+            stepTv(delta)
+            return
+        }
         if (!theatre.state.value.connected) {
             stepViaTvCec(delta)
             return
@@ -2799,7 +3021,43 @@ class TuttiController @Inject constructor(
             stepViaTvCec(delta)
             return
         }
-        setVolume(current + delta, source)
+        setBarVolume(current + delta, source)
+    }
+
+    /**
+     * Steps the TV's own speakers, by its volume keys: they follow the TV's output, so they are
+     * right even if it was moved back to the bar a moment ago. For that same reason the bar's cap
+     * still holds ([stepViaTvCec]) until the TV itself shows the sound is its own.
+     */
+    private fun stepTv(delta: Int) {
+        val s = state.value
+        val level = s.tvLevel
+        if (delta == 0 || refusedTvVolume()) return
+        if (!s.soundOnTvCertain) return stepViaTvCec(delta)
+        if (level != null) {
+            val from = overrides.value.tvVolume ?: level.level
+            val next = SoundRoute.tvStep(from, delta, level.max)
+            if (next == null || next == 0 || next == level.max) mutableEvents.tryEmit(TuttiEvent.VolumeLimit())
+            if (next == null) return
+            setOverride { it.copy(tvVolume = next) }
+        }
+        val count = kotlin.math.abs(delta).coerceAtMost(MAX_TV_VOLUME_STEPS)
+        scope.launch {
+            if (atv.state.value.ready) {
+                repeat(count) { atv.sendKey(if (delta > 0) V2Key.VOLUME_UP else V2Key.VOLUME_DOWN) }
+            } else {
+                val result = bravia?.stepSpeakerVolume(if (delta > 0) count else -count)
+                if (result !is BraviaResult.Ok) actionFailed("tv volume: step", outcomeOf(result), keyRefused = result?.refusedKey() == true)
+            }
+        }
+    }
+
+    /** No way to the TV for its volume: said as for any of its keys, and true. */
+    private fun refusedTvVolume(): Boolean {
+        val current = links.value
+        if (atv.state.value.ready || (bravia != null && current.rest == Link.ONLINE)) return false
+        mutableEvents.tryEmit(TuttiEvent.KeyNotSent(TvLinkRule.whileDown(current.tv, current.tvShown)))
+        return true
     }
 
     private fun stepViaTvCec(delta: Int) {
@@ -2850,6 +3108,19 @@ class TuttiController @Inject constructor(
     }
 
     fun toggleMute() {
+        val s = state.value
+        if (s.soundOnTv) {
+            if (refusedTvVolume()) return
+            scope.launch {
+                if (atv.state.value.ready) {
+                    atv.sendKey(V2Key.VOLUME_MUTE)
+                } else {
+                    val result = bravia?.setMute(!s.muted)
+                    if (result !is BraviaResult.Ok) actionFailed("tv volume: mute", outcomeOf(result), keyRefused = result?.refusedKey() == true)
+                }
+            }
+            return
+        }
         if (theatre.state.value.connected) {
             scope.launch { theatre.setToggle(TheatreFeature.MUTE, !state.value.muted) }
         } else if (atv.state.value.ready) {
@@ -3171,16 +3442,8 @@ class TuttiController @Inject constructor(
             }
             is SceneStep.LaunchApp -> launchDirect(step.appPackage)
             is SceneStep.PictureOff -> bravia?.setPowerSavingMode(pictureOffMode(step.on)) is BraviaResult.Ok
-            is SceneStep.TvAudioOutput -> {
-                val ok = bravia?.setSoundSetting(io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL, step.terminal) is BraviaResult.Ok
-                if (ok) {
-                    tv.update { state ->
-                        val sound = state.settings.sound.map { if (it.target == io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL) it.copy(currentValue = step.terminal) else it }
-                        state.copy(settings = state.settings.copy(sound = sound))
-                    }
-                }
-                ok
-            }
+            // The scene sets the bar's level itself, right after: nothing watches it here.
+            is SceneStep.TvAudioOutput -> applySoundOutput(step.terminal, watchBar = false) is BraviaResult.Ok
             is SceneStep.Target -> store.deviceList.first()[step.deviceId]?.takeIf { it.kind != io.kud.tutti.protocol.devices.DeviceKind.SOUNDBAR } != null && targetAsks.tryEmit(step.deviceId)
         }
     }
@@ -3212,7 +3475,7 @@ class TuttiController @Inject constructor(
                 AppDestinations.resolve(action.link, state.value.prefs.appDestinations[action.packageName]),
             )
             is DockAction.Input -> switchInput(action.uri)
-            is DockAction.ToggleBar -> TheatreFeature.fromKey(action.featureKey)?.let { toggleBar(it) }
+            is DockAction.ToggleBar -> if (action.featureKey == TheatreFeature.MUTE.key) toggleMute() else TheatreFeature.fromKey(action.featureKey)?.let { toggleBar(it) }
             is DockAction.RunScene -> applyScene(action.sceneId)
             is DockAction.SetBar -> setBarValue(action.featureKey, action.value)
             // A Power pin (or macro step) is a wake while the TV is out of reach, as the Power button
@@ -3229,13 +3492,7 @@ class TuttiController @Inject constructor(
                 if (result !is BraviaResult.Ok) actionFailed("shortcut: IRCC key", outcomeOf(result))
             }
             is DockAction.PictureMode -> if (bravia == null) actionFailed("shortcut: picture mode ${action.mode}", outcomeOf(null)) else setTvSetting(TvSettingGroup.PICTURE, "pictureMode", action.mode)
-            is DockAction.TvSoundOutput -> when {
-                bravia == null -> actionFailed("shortcut: sound output ${action.terminal}", outcomeOf(null))
-                // Readable on this TV: the optimistic setter, which the settings screen also reads back.
-                tv.value.settings.sound.any { it.target == io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL } ->
-                    setTvSetting(TvSettingGroup.SOUND, io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL, action.terminal)
-                else -> setOutputTerminal(action.terminal)
-            }
+            is DockAction.TvSoundOutput -> chooseSoundOutput(action.terminal)
             is DockAction.PictureOff -> if (bravia == null) actionFailed("shortcut: picture off", outcomeOf(null)) else setPictureOff(action.on)
             // Screen-only: the remote opens their sheet and never hands them here (DockAction.OpenApps).
             DockAction.OpenApps, DockAction.OpenKeys, is DockAction.Remote -> Unit
@@ -3648,10 +3905,13 @@ class TuttiController @Inject constructor(
             codeSession = null
             activeSceneId.value = null
             store.updateDevices { it.copy(tv = null) }
+            store.updatePrefs { it.copy(tvSoundOutput = null) }
             tv.value = TvState()
             resumeLock.withLock {
                 resumeTracker = ResumeTracker()
-                keepResume(null)
+                resumeKept.value = null
+                resumeLooked = null
+                writeResume()
             }
         }
     }
@@ -3748,6 +4008,7 @@ class TuttiController @Inject constructor(
     enum class TvSettingGroup { PICTURE, SOUND, SPEAKER }
 
     fun setTvSetting(group: TvSettingGroup, target: String, value: String) {
+        if (group == TvSettingGroup.SOUND && target == io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL) return setOutputTerminal(value)
         val client = bravia ?: return
         tv.update { state ->
             fun List<io.kud.tutti.protocol.bravia.TvSetting>.withValue() = map { if (it.target == target) it.copy(currentValue = value) else it }
@@ -3798,15 +4059,102 @@ class TuttiController @Inject constructor(
         }
     }
 
-    /** Write-only: no documented getter, so nothing to roll back to on failure beyond the event. */
     fun setOutputTerminal(value: String) {
-        val client = bravia ?: return
-        scope.launch {
-            val result = client.setSoundSetting(io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL, value)
-            if (result !is BraviaResult.Ok) {
-                actionFailed("tv setting: sound output = $value", outcomeOf(result), keyRefused = result.refusedKey())
-            }
+        scope.launch { chooseSoundOutput(value) }
+    }
+
+    /** The Sound sheet's "Soundbar or TV", TV settings and pins alike: a refusal is said, and nothing moves. */
+    private suspend fun chooseSoundOutput(terminal: String) {
+        val result = applySoundOutput(terminal)
+        if (result !is BraviaResult.Ok) {
+            actionFailed("tv setting: sound output = $terminal", outcomeOf(result), keyRefused = result?.refusedKey() == true)
         }
+    }
+
+    /** The Sound sheet opened: what it says of the output is read again now rather than at the next poll. */
+    fun refreshSoundOutput() {
+        restPollNudge.tryEmit(Unit)
+    }
+
+    /** The TV's output as it reports it; null when it lists no getter, or doesn't say. */
+    private suspend fun readSoundOutput(client: BraviaClient): String? {
+        if (!client.capabilities.supports(BraviaService.AUDIO, "getSoundSettings")) return null
+        val target = io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL
+        return client.soundSettings(target).getOrNull()?.firstOrNull { it.target == target }?.currentValue
+    }
+
+    /** The TV said, or took, [terminal]; [read] is false for a TV that only took it. */
+    private suspend fun learnSoundOutput(terminal: String, read: Boolean = true) {
+        tv.update { state ->
+            val sound = state.settings.sound.map { if (it.target == io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL) it.copy(currentValue = terminal) else it }
+            state.copy(soundOutput = if (read) terminal else null, settings = state.settings.copy(sound = sound))
+        }
+        // Back on the bar, whoever moved it: where it stood when the sound left is settled.
+        if (SoundOutput.of(terminal) != SoundOutput.TV) barLevelLeft = null
+        if (store.prefs.first().tvSoundOutput != terminal) store.updatePrefs { it.copy(tvSoundOutput = terminal) }
+    }
+
+    /**
+     * Moves the TV's sound to [terminal]. Shown at once as asked ([TvState.soundOutputAsked]); the
+     * volume moves over only once the TV took it, and a TV that reports its output must report this
+     * one. Coming back to the bar, the bar is brought down first if it is louder than when the sound
+     * left it, and watched a moment after ([watchBar]), since it may take the TV's word for its level.
+     */
+    private suspend fun applySoundOutput(terminal: String, watchBar: Boolean = true): BraviaResult<Unit>? = soundOutputLock.withLock {
+        val client = bravia ?: return@withLock null
+        val toBar = SoundOutput.of(terminal) == SoundOutput.BAR
+        val barBefore = barLevelNow()
+        val wasOnTv = state.value.soundOnTv
+        val left = if (wasOnTv) barLevelLeft ?: barBefore else barBefore
+        soundOutputTurn.incrementAndGet()
+        tv.update { it.copy(soundOutputAsked = terminal) }
+        try {
+            if (toBar) quietBar(left)
+            val result = client.setSoundSetting(io.kud.tutti.protocol.bravia.TvSetting.OUTPUT_TERMINAL, terminal)
+            if (result !is BraviaResult.Ok) return@withLock result
+            // A read straight after can still say the old output: only one that lasts is a refusal.
+            var read: String? = null
+            for (attempt in 1..OUTPUT_READS) {
+                delay(OUTPUT_SETTLE_MS)
+                read = readSoundOutput(client)
+                if (read == null || read == terminal) break
+            }
+            if (read != null && read != terminal) {
+                learnSoundOutput(read)
+                return@withLock BraviaResult.Failure(BraviaError.Malformed("the tv took the call and kept its output"))
+            }
+            learnSoundOutput(terminal, read = read != null)
+            if (SoundOutput.of(terminal) == SoundOutput.TV) {
+                // Asked twice, the first level stands: the bar has been silent since.
+                barLevelLeft = left
+            } else if (toBar && wasOnTv && watchBar) {
+                scope.launch { keepBarDown(left) }
+            }
+            result
+        } finally {
+            tv.update { it.copy(soundOutputAsked = null) }
+            soundOutputTurn.incrementAndGet()
+        }
+    }
+
+    private fun barLevelNow(): Int? = theatre.state.value.takeIf { it.connected }?.level(TheatreFeature.VOLUME)
+
+    /** Brings a silent bar down before the sound reaches it, and gives it a moment to say so. */
+    private suspend fun quietBar(left: Int?) {
+        val target = SoundRoute.returnLevel(barLevelNow(), left, state.value.volumeCap) ?: return
+        volumeTarget.trySend(target)
+        withTimeoutOrNull(BAR_QUIET_MS) { theatre.state.first { (it.level(TheatreFeature.VOLUME) ?: 0) <= target && !it.isPending(TheatreFeature.VOLUME) } }
+    }
+
+    /** For a moment after the sound is back: a bar that jumps up by itself is brought down, once. His own change stands. */
+    private suspend fun keepBarDown(left: Int?) {
+        withTimeoutOrNull(BAR_WATCH_MS) {
+            combine(theatre.state, overrides) { _, asked ->
+                asked.volume != null || SoundRoute.returnLevel(barLevelNow(), left, state.value.volumeCap) != null
+            }.first { it }
+        } ?: return
+        if (overrides.value.volume != null) return
+        SoundRoute.returnLevel(barLevelNow(), left, state.value.volumeCap)?.let { volumeTarget.trySend(it) }
     }
 
     /**
@@ -3958,7 +4306,7 @@ class TuttiController @Inject constructor(
     suspend fun fadeBarBackTo(target: Int): Boolean {
         val ceiling = state.value.volumeCap ?: MAX_VOLUME
         val levels = io.kud.tutti.protocol.auto.ResumeFade.levels(target.coerceAtMost(ceiling))
-        if (levels.isEmpty() || !theatre.state.value.connected) return false
+        if (levels.isEmpty() || !theatre.state.value.connected || state.value.soundOnTv) return false
         var sent: Int? = null
         for (level in levels) {
             val now = overrides.value.volume ?: state.value.volume
@@ -4177,11 +4525,14 @@ class TuttiController @Inject constructor(
         private const val WOL_SENDS = 3
         private const val WOL_RESEND_MS = 2_000L
         private const val POWER_KNOWN_MS = 2_000L
+
+        /** After a magic packet: how long a TV that answered "off" gets to light up before a Power key. */
+        private const val WAKE_LIT_MS = 2_000L
         private const val VOLUME_SEND_INTERVAL_MS = 60L
         private const val WAKE_SETTLE_MS = 1_500L
 
         /** The wake's own timeout and the TV's power report after it: past this a woken key is dropped. */
-        private const val WAKE_KEY_MS = WAKE_TIMEOUT_MS + POWER_KNOWN_MS
+        private const val WAKE_KEY_MS = WAKE_TIMEOUT_MS + POWER_KNOWN_MS + WAKE_LIT_MS
         private const val WAKE_KEY_SETTLE_MS = 500L
 
         /** How long the TV must have been on before the "Resume" point is forgotten. */
@@ -4189,6 +4540,15 @@ class TuttiController @Inject constructor(
         private const val MAX_MACRO_WAIT_MS = 30_000L
         private const val SECRET_ACK_TIMEOUT_MS = 12_000L
         private const val MAX_TV_VOLUME_STEPS = 5
+
+        /** The furthest one change walks the TV's volume by keys, when IP control can't set it outright. */
+        private const val MAX_TV_WALK = 25
+
+        /** After a change of output: how soon, and how often, it is read back before being called refused. */
+        private const val OUTPUT_SETTLE_MS = 600L
+        private const val OUTPUT_READS = 3
+        private const val BAR_QUIET_MS = 1_000L
+        private const val BAR_WATCH_MS = 3_000L
         private const val SILENT_BAR_RETRY_MS = 60_000L
 
         /** Keys that commonly start, pause, or switch playback: nudge Cast instead of waiting 15 s. */

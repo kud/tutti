@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sound_title">Sound</string>
+    <string name="sound_output_title">Sound comes out of</string>
+    <string name="sound_output_bar">Soundbar</string>
+    <string name="sound_output_tv">TV</string>
+    <string name="sound_output_setup">To choose here, set up IP control in Settings › TV.</string>
+    <string name="sound_output_other">The TV is on another output: %1$s</string>
+    <string name="sound_output_unreported">The TV doesn’t report its output. Last chosen here: %1$s</string>
+    <string name="sound_output_unread">Output not reported yet</string>
     <string name="sound_summary_plain">Plain sound</string>
     <string name="sound_reason_no_bar">No soundbar added</string>
     <string name="sound_reason_unreported">Not reported by the bar</string>

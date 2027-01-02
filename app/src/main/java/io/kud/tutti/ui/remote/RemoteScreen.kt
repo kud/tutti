@@ -540,7 +540,7 @@ fun RemoteScreen(
                     tvName = state.devices.tv?.name.orEmpty(),
                     byKeys = state.remote.imeDeaf || (!state.remote.imeSession && !state.remote.imeProbing && state.remote.keyed.isNotEmpty()),
                     tvVersion = state.remote.imeTvVersion,
-                    volume = state.volume.takeIf { state.bar.connected },
+                    volume = state.rail.shown,
                     onText = ::typeText,
                     onEnter = {
                         input = InputRules.enter(input, SystemClock.uptimeMillis())
@@ -605,9 +605,9 @@ fun RemoteScreen(
                         } else {
                             controller::setPadMode
                         },
-                        volume = state.volume.takeIf { state.bar.connected },
-                        volumeCap = state.volumeCap,
-                        volumeLandmarks = state.volumeLandmarks,
+                        volume = state.rail.shown,
+                        volumeCap = state.rail.cap ?: state.rail.max.takeIf { state.rail.onTv },
+                        volumeLandmarks = state.rail.landmarks,
                         switchOnLeft = layout.hand.switchOnLeft,
                         keyboardWaiting = input.fieldWaiting,
                         onOpenKeyboard = {
@@ -633,18 +633,21 @@ fun RemoteScreen(
                 // The rail fills the row: the pad's height, top and foot, the same in either mode
                 // (Erwann, 2026-10-24: "la taille du volume devrait être toujours la même").
                 val rail = @Composable {
+                    val shown = state.rail
                     VolumeRail(
-                        volume = state.volume,
-                        cap = state.volumeCap,
-                        muted = state.muted,
-                        enabled = state.bar.connected,
-                        canStep = state.bar.connected || state.links.tv == Link.ONLINE,
+                        volume = shown.level,
+                        cap = shown.cap,
+                        muted = shown.muted,
+                        enabled = shown.live,
+                        canStep = shown.canStep,
                         onVolume = controller::setVolume,
                         onStep = controller::volumeStep,
                         onMute = controller::toggleMute,
                         modifier = Modifier.semantics { traversalIndex = 1f },
-                        guardLine = state.volumeGuardLine,
-                        landmarks = state.volumeLandmarks,
+                        guardLine = shown.guardLine,
+                        landmarks = shown.landmarks,
+                        max = shown.max,
+                        onTv = shown.onTv,
                         onOpenLevel = {
                             haptics.click()
                             volumeSheet = true

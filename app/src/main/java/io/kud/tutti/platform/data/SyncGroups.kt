@@ -36,6 +36,7 @@ internal object SyncGroups {
         "onboarded" to "setup done on this phone",
         "developerMode" to "a per-phone diagnostic switch",
         "lastBarVolume" to "a reading of the bar, not a setting",
+        "tvSoundOutput" to "a reading of the TV, not a setting",
         "hints" to "the one-time tips this phone already showed",
         "tonightCap" to "a timed state, set for tonight on this phone",
         "nightSession" to "a timed state: the night window open on this phone, with what to put back",

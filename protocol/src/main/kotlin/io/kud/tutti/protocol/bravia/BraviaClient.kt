@@ -170,6 +170,28 @@ class BraviaClient(
 
     suspend fun volumeInformation() = call(BraviaService.AUDIO, "getVolumeInformation").map(BraviaParsers::volumeInformation)
 
+    /**
+     * The TV's own speakers to [level], on the TV's scale. 1.0 on purpose, where the TV offers it:
+     * later versions add an on-screen bar option and nothing tutti needs.
+     */
+    suspend fun setSpeakerVolume(level: Int) = speakerVolume(level.toString())
+
+    /** One or more steps up or down from wherever the TV's speakers are. */
+    suspend fun stepSpeakerVolume(delta: Int) = speakerVolume(if (delta > 0) "+$delta" else "$delta")
+
+    private suspend fun speakerVolume(volume: String) = call(
+        BraviaService.AUDIO,
+        "setAudioVolume",
+        listOf(buildJsonObject {
+            put("target", "speaker")
+            put("volume", volume)
+        }),
+        version = "1.0".takeIf { capabilities.offers(BraviaService.AUDIO, "setAudioVolume", it) },
+    ).map { }
+
+    suspend fun setMute(on: Boolean) =
+        call(BraviaService.AUDIO, "setAudioMute", listOf(buildJsonObject { put("status", on) })).map { }
+
     suspend fun externalInputs() =
         call(BraviaService.AV_CONTENT, "getCurrentExternalInputsStatus").map(BraviaParsers::externalInputs)
 

@@ -10,6 +10,7 @@ import io.kud.tutti.controller.Links
 import io.kud.tutti.controller.TargetController
 import io.kud.tutti.controller.TuttiController
 import io.kud.tutti.controller.TuttiUiState
+import io.kud.tutti.controller.TvLevel
 import io.kud.tutti.controller.TvShown
 import io.kud.tutti.controller.TvState
 import io.kud.tutti.di.preferencesStore
@@ -29,6 +30,9 @@ import io.kud.tutti.platform.security.SecretCipher
 import io.kud.tutti.platform.security.SecureStore
 import io.kud.tutti.protocol.apps.AppShortcut
 import io.kud.tutti.protocol.atv.RemoteState
+import io.kud.tutti.protocol.bravia.BraviaService
+import io.kud.tutti.protocol.bravia.Capabilities
+import io.kud.tutti.protocol.bravia.MethodInfo
 import io.kud.tutti.protocol.bravia.PowerStatus
 import io.kud.tutti.protocol.cast.CastConnector
 import io.kud.tutti.protocol.grpc.UnavailableSonyCloudPlane
@@ -79,7 +83,24 @@ class DownDressRenders {
 
     @Test fun connectedIcons() = shoot("remote-connected-icons", Fixture.online.iconsOnly())
 
-    private fun shoot(name: String, state: TuttiUiState) {
+    // The Sound sheet open, the sound on the bar, on the TV's speakers, and on a TV that can't say (2027-01-01).
+    @Test fun soundOnTheBar() = sheet("sound-bar", Fixture.sound("audioSystem"))
+
+    @Test fun soundOnTheTv() = sheet("sound-tv", Fixture.sound("speaker"))
+
+    @Test fun soundUnreported() = sheet("sound-unreported", Fixture.sound(null))
+
+    @Test fun railOnTheTv() = shoot("remote-sound-tv", Fixture.sound("speaker"))
+
+    private fun sheet(name: String, state: TuttiUiState) = shoot(name, state) { controller, _ ->
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow) { SoundSheet(state, controller) }
+    }
+
+    private fun shoot(name: String, state: TuttiUiState) = shoot(name, state) { controller, target ->
+        RemoteScreen(state, controller, target, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {})
+    }
+
+    private fun shoot(name: String, state: TuttiUiState, content: @androidx.compose.runtime.Composable (TuttiController, TargetController) -> Unit) {
         val dir = out
         assumeTrue("TUTTI_RENDERS not set", dir != null)
         val (controller, target) = graph()
@@ -89,7 +110,7 @@ class DownDressRenders {
                 val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
                 activity.setContent {
                     TuttiTheme(darkTheme = dark, dynamicColor = false) {
-                        RemoteScreen(state, controller, target, onOpenScenes = {}, onOpenSettings = {}, onEditScene = {})
+                        content(controller, target)
                     }
                 }
                 repeat(16) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(125)) }
@@ -160,6 +181,19 @@ class DownDressRenders {
             volume = 12,
             powered = true,
         )
+
+        /** IP control set up, the TV reporting [output], or taking it without saying when null. */
+        fun sound(output: String?): TuttiUiState {
+            val audio = listOfNotNull("setSoundSettings", "getSoundSettings".takeIf { output != null }).map { MethodInfo(it, "1.1") }
+            val onTv = output != "audioSystem"
+            return online.copy(
+                pskSet = true,
+                tv = online.tv.copy(soundOutput = output, capabilities = Capabilities(mapOf(BraviaService.AUDIO to audio))),
+                prefs = online.prefs.copy(tvSoundOutput = output ?: "speaker"),
+                soundOnTv = onTv,
+                tvLevel = TvLevel(24, 100, muted = false).takeIf { onTv },
+            )
+        }
 
         val tvAlone = online.copy(
             devices = Devices(TvDevice(host = "192.168.1.40")),

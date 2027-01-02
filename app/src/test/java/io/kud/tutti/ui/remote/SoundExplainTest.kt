@@ -32,7 +32,7 @@ class SoundExplainTest {
     fun `DRC and IMAX each get their own section`() {
         val sections = soundSections(soundSheetLayout(voiceZoom = false))
         assertEquals(
-            listOf(SoundSection.Input, SoundSection.Effects, SoundSection.Choice(TheatreFeature.DRC), SoundSection.Choice(TheatreFeature.IMAX), SoundSection.Levels),
+            listOf(SoundSection.Output, SoundSection.Input, SoundSection.Effects, SoundSection.Choice(TheatreFeature.DRC), SoundSection.Choice(TheatreFeature.IMAX), SoundSection.Levels),
             sections,
         )
     }
