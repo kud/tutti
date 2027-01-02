@@ -39,16 +39,14 @@ sealed interface SoundOutputView {
     /** No TV, or one that lists no way to choose: nothing to show. */
     data object Hidden : SoundOutputView
 
-    /** IP control isn't set up, or its key no longer works: one line says what it takes. */
-    data object SetUp : SoundOutputView
-
-    /** The TV is off ([asleep]), or doesn't answer IP control right now. */
-    data class Down(val asleep: Boolean) : SoundOutputView
+    /** The TV is off: nothing plays there, and nothing can be chosen. */
+    data object Asleep : SoundOutputView
 
     /**
      * Can be chosen. [chosen] is ticked: what the TV reports, or what was just asked ([asked]).
      * [other] is an output that is neither of the two, as the TV spells it. [unreported]: the TV
-     * doesn't say, so nothing is ticked, and [last] is only what was last chosen here.
+     * doesn't say, so nothing is ticked, and [last] is only what was last chosen here. [local]: the
+     * TV can't be told either (no IP control, or no answer), so a tap only says what the volume drives.
      */
     data class Ready(
         val chosen: SoundOutput?,
@@ -56,25 +54,29 @@ sealed interface SoundOutputView {
         val other: String? = null,
         val unreported: Boolean = false,
         val last: SoundOutput? = null,
+        val local: Boolean = false,
     ) : SoundOutputView
 }
 
 fun soundOutputView(state: TuttiUiState): SoundOutputView {
     val tv = state.tv
     if (state.devices.tv == null || state.devices.bar == null) return SoundOutputView.Hidden
-    if (!state.ipControlSet || tv.pskRefused || state.links.rest == Link.UNAUTHORIZED) return SoundOutputView.SetUp
-    if (tvPowered(state) == false) return SoundOutputView.Down(asleep = true)
-    if (state.links.rest != Link.ONLINE) return SoundOutputView.Down(asleep = false)
-    if (!tv.capabilities.supports(BraviaService.AUDIO, "setSoundSettings")) return SoundOutputView.Hidden
-    tv.soundOutputAsked?.let { return SoundOutputView.Ready(SoundOutput.of(it), asked = true, other = it.takeIf { o -> SoundOutput.of(o) == null }) }
-    val read = tv.soundOutput
-    return if (read != null) {
-        SoundOutputView.Ready(SoundOutput.of(read), other = read.takeIf { SoundOutput.of(it) == null })
+    if (tvPowered(state) == false) return SoundOutputView.Asleep
+    val sound = state.sound
+    val settable = state.links.rest == Link.ONLINE && !tv.pskRefused && tv.capabilities.supports(BraviaService.AUDIO, "setSoundSettings")
+    if (settable) {
+        tv.soundOutputAsked?.let { return SoundOutputView.Ready(SoundOutput.of(it), asked = true, other = it.takeIf { o -> SoundOutput.of(o) == null }) }
+    }
+    return if (sound.sure) {
+        SoundOutputView.Ready(sound.output, other = sound.other, local = !settable)
     } else {
+        // Told here, the choice is what the volume follows, and is shown as that; asked of a TV that
+        // can't confirm it, it stays words.
         SoundOutputView.Ready(
-            chosen = null,
-            unreported = !tv.capabilities.supports(BraviaService.AUDIO, "getSoundSettings"),
-            last = SoundOutput.of(state.prefs.tvSoundOutput),
+            chosen = sound.output.takeIf { !settable },
+            unreported = true,
+            last = sound.output,
+            local = !settable,
         )
     }
 }
@@ -82,8 +84,9 @@ fun soundOutputView(state: TuttiUiState): SoundOutputView {
 /**
  * "Soundbar or TV" at the top of the Son sheet (Erwann, 2027-01-01: « J'aimerais bien pouvoir
  * choisir l'output, est-ce que c'est l'output la soundbar ou l'output la télévision »): two
- * segments, the current one ticked only when the TV reports it. A tap ticks at once; a TV that
- * refuses moves the tick back, and the row says so for a moment beside the controller's message.
+ * segments, the current one ticked only when it is known. A tap ticks at once; a TV that refuses
+ * moves the tick back, and the row says so for a moment beside the controller's message. Where the
+ * TV can't be told, the tap still says which of the two the volume drives.
  */
 @Composable
 internal fun SoundOutputRow(state: TuttiUiState, controller: TuttiController, onHelp: () -> Unit, pinner: DockPinner? = null) {
@@ -123,39 +126,35 @@ internal fun SoundOutputRow(state: TuttiUiState, controller: TuttiController, on
     val pinLabel = stringResource(R.string.pin_to_dock)
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         SectionLabel(title, onHelp = onHelp, modifier = Modifier.padding(bottom = 4.dp))
-        if (view != SoundOutputView.SetUp) {
-            SegmentedTrack(enabled = ready != null, modifier = Modifier.semantics { contentDescription = described }) {
-                for ((output, name) in names) {
-                    SegmentedOption(
-                        label = name,
-                        selected = ready?.chosen == output,
-                        enabled = ready != null,
-                        refused = false,
-                        onClick = {
-                            if (ready != null && !ready.asked && ready.chosen != output) {
-                                haptics.select()
-                                controller.setOutputTerminal(output.terminal)
-                            }
-                        },
-                        modifier = Modifier.holdForMenu(pinLabel, SEGMENTED_PILL_SHAPE, enabled = ready != null && pinner != null, onRefused = feedback::bump) {
-                            haptics.longPress()
-                            pinner?.request(DockAction.TvSoundOutput(output.terminal), name)
-                        },
-                    )
-                }
+        SegmentedTrack(enabled = ready != null, modifier = Modifier.semantics { contentDescription = described }) {
+            for ((output, name) in names) {
+                SegmentedOption(
+                    label = name,
+                    selected = ready?.chosen == output,
+                    enabled = ready != null,
+                    refused = false,
+                    onClick = {
+                        if (ready != null && !ready.asked && ready.chosen != output) {
+                            haptics.select()
+                            if (ready.local) controller.tellSoundOutput(output) else controller.setOutputTerminal(output.terminal)
+                        }
+                    },
+                    modifier = Modifier.holdForMenu(pinLabel, SEGMENTED_PILL_SHAPE, enabled = ready != null && !ready.local && pinner != null, onRefused = feedback::bump) {
+                        haptics.longPress()
+                        pinner?.request(DockAction.TvSoundOutput(output.terminal), name)
+                    },
+                )
             }
         }
         val note = when {
             failed -> stringResource(R.string.sound_tile_failed)
-            view is SoundOutputView.Down ->
-                if (view.asleep) stringResource(R.string.card_standby) else stringResource(R.string.system_unreachable, state.devices.tv?.name.orEmpty())
-            ready == null -> stringResource(R.string.sound_output_setup)
+            ready == null -> stringResource(R.string.card_standby)
             ready.asked -> null
             ready.other != null -> stringResource(R.string.sound_output_other, outputNames()[ready.other] ?: ready.other)
-            ready.chosen != null -> null
-            ready.last != null && ready.unreported -> stringResource(R.string.sound_output_unreported, names.getValue(ready.last))
-            ready.unreported -> stringResource(R.string.tv_output_write_only)
-            else -> stringResource(R.string.sound_output_unread)
+            ready.local && ready.unreported -> stringResource(if (state.ipControlSet) R.string.sound_output_local else R.string.sound_output_local_setup)
+            ready.local || ready.chosen != null -> null
+            ready.last != null -> stringResource(R.string.sound_output_unreported, names.getValue(ready.last))
+            else -> stringResource(R.string.tv_output_write_only)
         }
         if (note != null) {
             Text(

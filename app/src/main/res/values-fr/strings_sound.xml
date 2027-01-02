@@ -4,10 +4,12 @@
     <string name="sound_output_title">Le son sort sur</string>
     <string name="sound_output_bar">Barre de son</string>
     <string name="sound_output_tv">TV</string>
-    <string name="sound_output_setup">Pour choisir ici, configurez le contrôle IP dans Réglages › TV.</string>
     <string name="sound_output_other">La TV est sur une autre sortie : %1$s</string>
     <string name="sound_output_unreported">La TV n’indique pas sa sortie. Dernier choix fait ici : %1$s</string>
-    <string name="sound_output_unread">Sortie pas encore reçue</string>
+    <string name="sound_output_local">La TV ne dit pas où va le son, ou ne répond pas : ce choix décide seulement ce que règle le volume.</string>
+    <string name="sound_output_local_setup">Sans le contrôle IP (Réglages › TV), tutti ne peut ni lire ni déplacer le son : ce choix décide seulement ce que règle le volume.</string>
+    <string name="sound_summary_on">Sur %1$s</string>
+    <string name="sound_summary_unknown">Sortie inconnue</string>
     <string name="sound_summary_plain">Son direct</string>
     <string name="sound_reason_no_bar">Aucune barre ajoutée</string>
     <string name="sound_reason_unreported">Non signalé par la barre</string>

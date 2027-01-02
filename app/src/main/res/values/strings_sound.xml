@@ -4,10 +4,12 @@
     <string name="sound_output_title">Sound comes out of</string>
     <string name="sound_output_bar">Soundbar</string>
     <string name="sound_output_tv">TV</string>
-    <string name="sound_output_setup">To choose here, set up IP control in Settings › TV.</string>
     <string name="sound_output_other">The TV is on another output: %1$s</string>
     <string name="sound_output_unreported">The TV doesn’t report its output. Last chosen here: %1$s</string>
-    <string name="sound_output_unread">Output not reported yet</string>
+    <string name="sound_output_local">The TV doesn’t say where its sound goes, or answer: this only chooses what the volume drives.</string>
+    <string name="sound_output_local_setup">Without IP control (Settings › TV), tutti can’t read or move the sound: this only chooses what the volume drives.</string>
+    <string name="sound_summary_on">On %1$s</string>
+    <string name="sound_summary_unknown">Output not known</string>
     <string name="sound_summary_plain">Plain sound</string>
     <string name="sound_reason_no_bar">No soundbar added</string>
     <string name="sound_reason_unreported">Not reported by the bar</string>
