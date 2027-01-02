@@ -23,7 +23,7 @@
     <string name="about_colour">Aucun état ne repose sur la couleur seule : une forme, une icône ou un mot le dit aussi.</string>
     <string name="about_motion_title">Calme sur demande</string>
     <string name="about_motion">Quand vous coupez les animations d’Android, tutti reste immobile.</string>
-    <string name="about_made">Créé par Erwann Mest</string>
+    <string name="about_made">Créé par Beans on Toast</string>
     <string name="about_made_detail">Open source, sous licence MIT.</string>
     <string name="about_source">Code source</string>
     <string name="about_source_detail">github.com/kud/tutti</string>
