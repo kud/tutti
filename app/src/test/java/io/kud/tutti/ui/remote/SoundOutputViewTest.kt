@@ -87,6 +87,14 @@ class SoundOutputViewTest {
     }
 
     @Test
+    fun `the last choice alone is not taken for the TV's word`() {
+        val remembered = room.copy(soundOnTv = true, tv = TvState(capabilities = caps("setSoundSettings")), prefs = AppPrefs(tvSoundOutput = "speaker"))
+        assertFalse(remembered.soundOnTvCertain)
+        assertTrue(remembered.copy(tvLevel = TvLevel(31, 100, muted = false)).soundOnTvCertain)
+        assertTrue(room.copy(soundOnTv = true, tv = room.tv.copy(soundOutput = "speaker")).soundOnTvCertain)
+    }
+
+    @Test
     fun `a TV with no level still steps, and never shows the bar's`() {
         val rail = room.copy(soundOnTv = true, tvLevel = null).rail
         assertFalse(rail.live)

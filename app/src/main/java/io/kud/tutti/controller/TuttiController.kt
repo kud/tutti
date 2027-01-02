@@ -3032,9 +3032,8 @@ class TuttiController @Inject constructor(
     private fun stepTv(delta: Int) {
         val s = state.value
         val level = s.tvLevel
-        val certain = level != null || SoundOutput.of(s.tv.soundOutput) == SoundOutput.TV
-        if (!certain) return stepViaTvCec(delta)
-        if (delta == 0) return
+        if (delta == 0 || refusedTvVolume()) return
+        if (!s.soundOnTvCertain) return stepViaTvCec(delta)
         if (level != null) {
             val from = overrides.value.tvVolume ?: level.level
             val next = SoundRoute.tvStep(from, delta, level.max)
@@ -3051,6 +3050,14 @@ class TuttiController @Inject constructor(
                 if (result !is BraviaResult.Ok) actionFailed("tv volume: step", outcomeOf(result), keyRefused = result?.refusedKey() == true)
             }
         }
+    }
+
+    /** No way to the TV for its volume: said as for any of its keys, and true. */
+    private fun refusedTvVolume(): Boolean {
+        val current = links.value
+        if (atv.state.value.ready || (bravia != null && current.rest == Link.ONLINE)) return false
+        mutableEvents.tryEmit(TuttiEvent.KeyNotSent(TvLinkRule.whileDown(current.tv, current.tvShown)))
+        return true
     }
 
     private fun stepViaTvCec(delta: Int) {
@@ -3103,6 +3110,7 @@ class TuttiController @Inject constructor(
     fun toggleMute() {
         val s = state.value
         if (s.soundOnTv) {
+            if (refusedTvVolume()) return
             scope.launch {
                 if (atv.state.value.ready) {
                     atv.sendKey(V2Key.VOLUME_MUTE)
@@ -4096,7 +4104,8 @@ class TuttiController @Inject constructor(
         val client = bravia ?: return@withLock null
         val toBar = SoundOutput.of(terminal) == SoundOutput.BAR
         val barBefore = barLevelNow()
-        val left = if (state.value.soundOnTv) barLevelLeft ?: barBefore else barBefore
+        val wasOnTv = state.value.soundOnTv
+        val left = if (wasOnTv) barLevelLeft ?: barBefore else barBefore
         soundOutputTurn.incrementAndGet()
         tv.update { it.copy(soundOutputAsked = terminal) }
         try {
@@ -4118,7 +4127,7 @@ class TuttiController @Inject constructor(
             if (SoundOutput.of(terminal) == SoundOutput.TV) {
                 // Asked twice, the first level stands: the bar has been silent since.
                 barLevelLeft = left
-            } else if (toBar && watchBar) {
+            } else if (toBar && wasOnTv && watchBar) {
                 scope.launch { keepBarDown(left) }
             }
             result

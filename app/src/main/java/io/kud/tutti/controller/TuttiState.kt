@@ -340,6 +340,13 @@ data class TuttiUiState(
      */
     val muted: Boolean get() = if (soundOnTv) tvLevel?.muted == true else bar.liveOn(TheatreFeature.MUTE) == true
 
+    /**
+     * [soundOnTv], and the TV itself bears it out: it reports that output, or a volume of its own.
+     * False while it rests on what was last chosen here, which his own remote may have undone.
+     */
+    val soundOnTvCertain: Boolean
+        get() = soundOnTv && (tvLevel != null || tv.soundOutput == io.kud.tutti.protocol.bravia.TvSetting.TERMINAL_SPEAKER)
+
     /** The caps, the guard and the saved levels are all on the bar's scale, so the TV's rail has none. */
     val rail: RailLevel
         get() = if (soundOnTv) {

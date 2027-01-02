@@ -79,7 +79,7 @@ fun barReason(state: TuttiUiState, feature: TheatreFeature): String? = when {
 @Composable
 fun soundSummary(state: TuttiUiState): String {
     // The bar's settings change nothing he hears while the TV's own speakers play.
-    if (state.soundOnTv) return stringResource(R.string.tv_output_speaker)
+    if (state.soundOnTv) return stringResource(if (state.soundOnTvCertain) R.string.tv_output_speaker else R.string.volume_state_tv_fallback)
     if (!state.bar.connected) return barReason(state, TheatreFeature.SOUND_FIELD).orEmpty()
     val on = listOf(TheatreFeature.SOUND_FIELD, TheatreFeature.VOICE, TheatreFeature.NIGHT, TheatreFeature.SPATIAL_360, TheatreFeature.AUTO_VOLUME)
         .filter { state.bar.isOn(it) == true }
