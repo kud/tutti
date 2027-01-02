@@ -38,9 +38,9 @@ AntiFeatures:
 Categories:
   - Remote Controller
 License: MIT
-AuthorName: Erwann Mest
-AuthorEmail: m@kud.io
-AuthorWebSite: https://kud.io
+AuthorName: Beans on Toast
+AuthorEmail: support+tutti@beansontoast.app
+AuthorWebSite: https://beansontoast.app
 WebSite: https://tutti.beansontoast.app
 SourceCode: https://github.com/kud/tutti
 IssueTracker: https://github.com/kud/tutti/issues
